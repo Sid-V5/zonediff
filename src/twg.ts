@@ -1,0 +1,585 @@
+import api from '@forge/api';
+import { graph, types as twgTypes } from '@forge/teamwork-graph';
+import { buildTeamworkGraphDocumentText, evaluateSegmentation } from '../packages/core/src/index';
+import type { EvaluationResult, RfcRecord } from '../packages/core/src/types';
+import { getSiteOrigin, listProjectIssuesViaRest } from './jira';
+import {
+  getActiveTwgConnection,
+  listAllRfcs,
+  saveTwgConnection,
+  type TwgConnectionState,
+} from './store';
+
+export interface TwgWorkItemNode {
+  id: string;
+  key: string;
+  title: string;
+  status: string;
+  assignee: string;
+}
+
+export interface TwgTeamNode {
+  id: string;
+  name: string;
+}
+
+export interface TwgExternalLinkNode {
+  id: string;
+  title: string;
+  url: string;
+  state: string;
+}
+
+export interface TwgOrgContext {
+  source: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
+  spaceAri: string;
+  workItemAri?: string;
+  queriesExecuted: string[];
+  spaceWorkItems: TwgWorkItemNode[];
+  spaceTeams: TwgTeamNode[];
+  linkedPullRequests: TwgExternalLinkNode[];
+  linkedDeployments: TwgExternalLinkNode[];
+  diagnostics: string[];
+}
+
+export interface TwgSyncSummary {
+  connectionStatus: 'CONNECTED' | 'AWAITING_ADMIN_CONNECTION';
+  connectionId?: string;
+  lastSyncAt?: string;
+  objectsSynced: number;
+  acceptedCount?: number;
+  rejectedCount?: number;
+  message: string;
+}
+
+function extractCloudIdFromContext(cloudId?: string): string {
+  return cloudId ?? '';
+}
+
+export function buildJiraSpaceAri(cloudId: string, projectId: string): string {
+  return `ari:cloud:jira:${cloudId}:project/${projectId}`;
+}
+
+export function buildJiraWorkItemAri(cloudId: string, issueId: string): string {
+  return `ari:cloud:jira:${cloudId}:issue/${issueId}`;
+}
+
+async function runCuratedQuery<T>(
+  operationName: string,
+  query: string,
+  variables: Record<string, unknown>
+): Promise<{ ok: boolean; data?: T; error?: string }> {
+  try {
+    const response = await api.asUser().requestTeamworkGraph(query, variables, operationName);
+    if (!response.ok) {
+      return { ok: false, error: `${operationName}: HTTP ${response.status}` };
+    }
+    const json = (await response.json()) as {
+      data?: T;
+      errors?: Array<{ message?: string }>;
+    };
+    if (json.errors && json.errors.length > 0) {
+      return {
+        ok: false,
+        data: json.data,
+        error: `${operationName}: ${json.errors.map((e) => e.message ?? 'GraphQL error').join('; ')}`,
+      };
+    }
+    return { ok: true, data: json.data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `${operationName}: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function fetchTeamworkGraphContext(params: {
+  cloudId?: string;
+  projectKey: string;
+  projectId: string;
+  issueId?: string;
+}): Promise<TwgOrgContext> {
+  const cloudId = extractCloudIdFromContext(params.cloudId);
+  const spaceAri = cloudId && params.projectId ? buildJiraSpaceAri(cloudId, params.projectId) : '';
+  const workItemAri = cloudId && params.issueId ? buildJiraWorkItemAri(cloudId, params.issueId) : undefined;
+
+  const queriesExecuted: string[] = [];
+  const diagnostics: string[] = [];
+  let spaceWorkItems: TwgWorkItemNode[] = [];
+  let spaceTeams: TwgTeamNode[] = [];
+  let linkedPullRequests: TwgExternalLinkNode[] = [];
+  let linkedDeployments: TwgExternalLinkNode[] = [];
+  let twgSucceeded = false;
+
+  if (spaceAri) {
+    queriesExecuted.push('zonediff_spaceWorkItems');
+    const itemsRes = await runCuratedQuery<{
+      jiraSpaceWorkItems?: {
+        edges?: Array<{
+          node?: {
+            id?: string;
+            key?: string;
+            title?: string;
+            status?: string;
+            assignee?: { displayName?: string } | null;
+          };
+        }>;
+      };
+    }>(
+      'zonediff_spaceWorkItems',
+      `query zonediff_spaceWorkItems($spaceAri: ID!) {
+        jiraSpaceWorkItems(spaceAri: $spaceAri, first: 25) {
+          edges {
+            node {
+              id
+              key
+              title
+              status
+              assignee {
+                displayName
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }`,
+      { spaceAri }
+    );
+
+    if (itemsRes.ok && itemsRes.data?.jiraSpaceWorkItems?.edges) {
+      twgSucceeded = true;
+      spaceWorkItems = itemsRes.data.jiraSpaceWorkItems.edges
+        .map((e) => e.node)
+        .filter((n): n is NonNullable<typeof n> => Boolean(n && n.key))
+        .map((n) => ({
+          id: n.id ?? n.key!,
+          key: n.key!,
+          title: n.title ?? n.key!,
+          status: n.status ?? 'Open',
+          assignee: n.assignee?.displayName ?? 'Unassigned',
+        }));
+    } else if (itemsRes.error) {
+      diagnostics.push(itemsRes.error);
+    }
+
+    queriesExecuted.push('zonediff_spaceTeams');
+    const teamsRes = await runCuratedQuery<{
+      atlassianTeamsBySpace?: {
+        edges?: Array<{
+          node?: {
+            id?: string;
+            displayName?: string;
+            name?: string;
+          };
+        }>;
+      };
+    }>(
+      'zonediff_spaceTeams',
+      `query zonediff_spaceTeams($spaceAri: ID!) {
+        atlassianTeamsBySpace(spaceAri: $spaceAri, first: 25) {
+          edges {
+            node {
+              id
+              displayName
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }`,
+      { spaceAri }
+    );
+
+    if (teamsRes.ok && teamsRes.data?.atlassianTeamsBySpace?.edges) {
+      twgSucceeded = true;
+      spaceTeams = teamsRes.data.atlassianTeamsBySpace.edges
+        .map((e) => e.node)
+        .filter((n): n is NonNullable<typeof n> => Boolean(n))
+        .map((n) => ({
+          id: n.id ?? 'team',
+          name: n.displayName ?? n.name ?? 'Atlassian Team',
+        }));
+    } else if (teamsRes.error) {
+      diagnostics.push(teamsRes.error);
+    }
+  } else {
+    diagnostics.push('Missing cloudId or projectId ARI; falling back to Jira REST v3.');
+  }
+
+  if (workItemAri) {
+    queriesExecuted.push('zonediff_itemPullRequests');
+    const prRes = await runCuratedQuery<{
+      jiraWorkItemLinkedExternalPullRequests?: {
+        edges?: Array<{
+          node?: {
+            id?: string;
+            displayName?: string;
+            url?: string;
+            state?: string;
+          };
+        }>;
+      };
+    }>(
+      'zonediff_itemPullRequests',
+      `query zonediff_itemPullRequests($id: ID!) {
+        jiraWorkItemLinkedExternalPullRequests(id: $id, first: 25) {
+          edges {
+            node {
+              id
+              displayName
+              url
+              state
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }`,
+      { id: workItemAri }
+    );
+    if (prRes.ok && prRes.data?.jiraWorkItemLinkedExternalPullRequests?.edges) {
+      twgSucceeded = true;
+      linkedPullRequests = prRes.data.jiraWorkItemLinkedExternalPullRequests.edges
+        .map((e) => e.node)
+        .filter((n): n is NonNullable<typeof n> => Boolean(n))
+        .map((n) => ({
+          id: n.id ?? 'pr',
+          title: n.displayName ?? 'Linked Pull Request',
+          url: n.url ?? '',
+          state: n.state ?? 'OPEN',
+        }));
+    } else if (prRes.error) {
+      diagnostics.push(prRes.error);
+    }
+
+    queriesExecuted.push('zonediff_itemDeployments');
+    const depRes = await runCuratedQuery<{
+      jiraWorkItemLinkedExternalDeployments?: {
+        edges?: Array<{
+          node?: {
+            id?: string;
+            displayName?: string;
+            url?: string;
+            state?: string;
+          };
+        }>;
+      };
+    }>(
+      'zonediff_itemDeployments',
+      `query zonediff_itemDeployments($id: ID!) {
+        jiraWorkItemLinkedExternalDeployments(id: $id, first: 25) {
+          edges {
+            node {
+              id
+              displayName
+              url
+              state
+            }
+          }
+          pageInfo {
+            hasNextPage
+          }
+        }
+      }`,
+      { id: workItemAri }
+    );
+    if (depRes.ok && depRes.data?.jiraWorkItemLinkedExternalDeployments?.edges) {
+      twgSucceeded = true;
+      linkedDeployments = depRes.data.jiraWorkItemLinkedExternalDeployments.edges
+        .map((e) => e.node)
+        .filter((n): n is NonNullable<typeof n> => Boolean(n))
+        .map((n) => ({
+          id: n.id ?? 'deploy',
+          title: n.displayName ?? 'Linked Deployment',
+          url: n.url ?? '',
+          state: n.state ?? 'ACTIVE',
+        }));
+    } else if (depRes.error) {
+      diagnostics.push(depRes.error);
+    }
+  }
+
+  // Automatic Jira REST v3 fallback when Teamwork Graph returns empty or unavailable on a fresh site
+  if (spaceWorkItems.length === 0) {
+    const restItems = await listProjectIssuesViaRest(params.projectKey);
+    spaceWorkItems = restItems.map((i) => ({
+      id: i.id,
+      key: i.key,
+      title: i.summary,
+      status: i.status,
+      assignee: i.assignee,
+    }));
+    if (!twgSucceeded) {
+      diagnostics.push(
+        'Using Jira REST v3 fallback for workspace items (grant Teamwork Graph org-admin scopes or wait for sandbox indexing for live graph edges).'
+      );
+    }
+  }
+
+  return {
+    source: twgSucceeded ? 'TEAMWORK_GRAPH' : 'JIRA_REST_FALLBACK',
+    spaceAri,
+    workItemAri,
+    queriesExecuted,
+    spaceWorkItems,
+    spaceTeams,
+    linkedPullRequests,
+    linkedDeployments,
+    diagnostics,
+  };
+}
+
+export async function syncRfcsToTeamworkGraphConnector(
+  rfcs: Array<{ rfc: RfcRecord; evaluation: EvaluationResult; concurrentRfcKeys: string[] }>
+): Promise<TwgSyncSummary> {
+  const conn = await getActiveTwgConnection();
+  if (!conn || conn.status !== 'CONNECTED') {
+    return {
+      connectionStatus: 'AWAITING_ADMIN_CONNECTION',
+      objectsSynced: 0,
+      message:
+        'Enable the ZoneDiff Network Topology connector in Atlassian Administration -> Apps -> Sites -> Connected apps -> ZoneDiff -> Connections to mirror segmentation proofs into Rovo Search and Teamwork Graph.',
+    };
+  }
+
+  const siteOrigin = await getSiteOrigin();
+  const nowIso = new Date().toISOString();
+  const seq = Date.now();
+  const objects: twgTypes.DocumentObject[] = [];
+  const seenZoneIds = new Set<string>();
+
+  for (const item of rfcs) {
+    const { rfc, evaluation, concurrentRfcKeys } = item;
+    const docText = buildTeamworkGraphDocumentText({
+      issueKey: rfc.issueKey,
+      issueTitle: rfc.title,
+      ownerTeam: rfc.ownerTeam,
+      sourceLabel: rfc.sourceLabel,
+      zones: rfc.zones,
+      proposedRules: rfc.proposedRules,
+      concurrentRfcKeys,
+      evaluation,
+      waivers: rfc.waivers,
+    });
+
+    objects.push({
+      schemaVersion: '2.0',
+      id: `zonediff-rfc-${rfc.issueKey}`,
+      updateSequenceNumber: seq,
+      displayName: `ZoneDiff Proof: ${rfc.issueKey} [${evaluation.verdict}] (${rfc.framework})`,
+      description: docText.summary.slice(0, 500),
+      url: `${siteOrigin}/browse/${rfc.issueKey}`,
+      createdAt: rfc.updatedAt || nowIso,
+      lastUpdatedAt: nowIso,
+      permissions: [
+        {
+          accessControls: [
+            {
+              principals: [{ type: 'ATLASSIAN_WORKSPACE' }],
+            },
+          ],
+        },
+      ],
+      associations: {
+        updateSequenceNumber: seq,
+        lastUpdatedAt: nowIso,
+        set: [
+          {
+            associationType: 'issueIdOrKeys',
+            values: [rfc.issueKey],
+          },
+        ],
+      },
+      'atlassian:document': {
+        type: {
+          category: 'DOCUMENT',
+          mimeType: 'text/plain',
+        },
+        content: {
+          mimeType: 'text/plain',
+          text: docText.summary,
+        },
+        extractedText: docText.extractedText,
+        labels: [
+          'zonediff',
+          'network-segmentation',
+          rfc.framework.toLowerCase(),
+          evaluation.verdict.toLowerCase(),
+        ],
+      },
+    });
+
+    for (const zone of rfc.zones) {
+      const zObjId = `zonediff-zone-${rfc.projectKey}-${zone.id}`;
+      if (seenZoneIds.has(zObjId)) continue;
+      seenZoneIds.add(zObjId);
+
+      const zoneSummary = `Network Security Zone ${zone.name} (${zone.tier}, ${zone.sensitivity}). CIDRs: ${zone.cidrs.join(', ') || 'none'}. Owner: ${zone.ownerTeam ?? rfc.ownerTeam}. ${zone.description}`;
+      objects.push({
+        schemaVersion: '2.0',
+        id: zObjId,
+        updateSequenceNumber: seq,
+        displayName: `ZoneDiff Zone: ${zone.name} (${zone.cidrs[0] ?? zone.tier})`,
+        description: zoneSummary.slice(0, 500),
+        url: `${siteOrigin}/browse/${rfc.issueKey}`,
+        createdAt: rfc.updatedAt || nowIso,
+        lastUpdatedAt: nowIso,
+        permissions: [
+          {
+            accessControls: [
+              {
+                principals: [{ type: 'ATLASSIAN_WORKSPACE' }],
+              },
+            ],
+          },
+        ],
+        associations: {
+          updateSequenceNumber: seq,
+          lastUpdatedAt: nowIso,
+          set: [
+            {
+              associationType: 'issueIdOrKeys',
+              values: [rfc.issueKey],
+            },
+          ],
+        },
+        'atlassian:document': {
+          type: {
+            category: 'DOCUMENT',
+            mimeType: 'text/plain',
+          },
+          content: {
+            mimeType: 'text/plain',
+            text: zoneSummary,
+          },
+          extractedText: zoneSummary,
+          labels: ['zonediff-zone', zone.tier.toLowerCase(), zone.sensitivity.toLowerCase()],
+        },
+      });
+    }
+  }
+
+  if (objects.length === 0) {
+    return {
+      connectionStatus: 'CONNECTED',
+      connectionId: conn.connectionId,
+      lastSyncAt: conn.lastSyncAt,
+      objectsSynced: conn.objectsSynced,
+      acceptedCount: 0,
+      rejectedCount: 0,
+      message: 'Connected to Teamwork Graph. Seed or import an RFC to ingest topology and proof objects.',
+    };
+  }
+
+  try {
+    const res = await graph.setObjects({
+      connectionId: conn.connectionId,
+      operationType: twgTypes.OperationType.NORMAL,
+      objects,
+    });
+    const accepted = res.results?.accepted?.length ?? (res.success ? objects.length : 0);
+    const rejected = res.results?.rejected?.length ?? 0;
+
+    const updatedConn: TwgConnectionState = {
+      ...conn,
+      lastSyncAt: nowIso,
+      objectsSynced: accepted,
+      updatedAt: nowIso,
+    };
+    await saveTwgConnection(updatedConn);
+
+    return {
+      connectionStatus: 'CONNECTED',
+      connectionId: conn.connectionId,
+      lastSyncAt: nowIso,
+      objectsSynced: accepted,
+      acceptedCount: accepted,
+      rejectedCount: rejected,
+      message: res.success
+        ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (${rejected} rejected). Searchable via Rovo Search.`
+        : `Teamwork Graph sync returned error: ${res.error ?? 'Unknown ingestion error'}`,
+    };
+  } catch (err) {
+    return {
+      connectionStatus: 'CONNECTED',
+      connectionId: conn.connectionId,
+      lastSyncAt: conn.lastSyncAt,
+      objectsSynced: conn.objectsSynced,
+      message: `Teamwork Graph ingestion failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
+export async function handleConnectorLifecycleEvent(event: {
+  action?: string;
+  eventType?: string;
+  connectionId?: string;
+  connection?: { id?: string };
+}): Promise<{ ok: boolean; connectionId?: string; action: string }> {
+  const connectionId = event.connectionId ?? event.connection?.id ?? '';
+  const action = String(event.action ?? event.eventType ?? 'UPDATED').toUpperCase();
+  const nowIso = new Date().toISOString();
+
+  if (!connectionId) {
+    console.warn('onConnectionChange received without connectionId:', JSON.stringify(event));
+    return { ok: true, action };
+  }
+
+  if (action.includes('DELETE') || action.includes('DISCONNECT')) {
+    await saveTwgConnection({
+      connectionId,
+      status: 'DISCONNECTED',
+      lastEvent: action,
+      objectsSynced: 0,
+      updatedAt: nowIso,
+    });
+    return { ok: true, connectionId, action };
+  }
+
+  await saveTwgConnection({
+    connectionId,
+    status: 'CONNECTED',
+    lastEvent: action,
+    objectsSynced: 0,
+    updatedAt: nowIso,
+  });
+
+  // Immediately mirror existing RFCs into Teamwork Graph on initial connection
+  try {
+    const allRfcs = await listAllRfcs();
+    if (allRfcs.length > 0) {
+      const payload = allRfcs.map((rfc) => {
+        const siblings = allRfcs.filter(
+          (other) => other.projectKey === rfc.projectKey && other.issueKey !== rfc.issueKey
+        );
+        const concurrentRules = siblings.flatMap((s) =>
+          s.proposedRules.map((r) => ({ ...r, origin: 'CONCURRENT_RFC' as const, rfcIssueKey: s.issueKey }))
+        );
+        const evaluation = evaluateSegmentation({
+          framework: rfc.framework,
+          zones: rfc.zones,
+          baselineRules: rfc.baselineRules,
+          proposedRules: rfc.proposedRules,
+          concurrentRules,
+          unknownReferences: rfc.unknownReferences,
+          waivers: rfc.waivers,
+        });
+        return {
+          rfc,
+          evaluation,
+          concurrentRfcKeys: siblings.map((s) => s.issueKey),
+        };
+      });
+      await syncRfcsToTeamworkGraphConnector(payload);
+    }
+  } catch (err) {
+    console.warn('Initial Teamwork Graph backfill on connection failed:', err);
+  }
+
+  return { ok: true, connectionId, action };
+}

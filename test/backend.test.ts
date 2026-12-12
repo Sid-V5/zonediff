@@ -1,0 +1,299 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEMO_SCENARIOS,
+  HOSPITAL_BASELINE_RULES,
+  HOSPITAL_HIPAA_ZONES,
+  evaluateSegmentation,
+} from '../packages/core/src/index';
+import type { RfcRecord } from '../packages/core/src/types';
+
+const { mockSqlPrepare, mockSqlExecuteDDL, mockKvsGet, mockKvsSet, mockRequestTeamworkGraph, mockRequestJira, mockSetObjects } =
+  vi.hoisted(() => ({
+    mockSqlPrepare: vi.fn(),
+    mockSqlExecuteDDL: vi.fn(),
+    mockKvsGet: vi.fn(),
+    mockKvsSet: vi.fn(),
+    mockRequestTeamworkGraph: vi.fn(),
+    mockRequestJira: vi.fn(),
+    mockSetObjects: vi.fn(),
+  }));
+
+vi.mock('@forge/sql', () => ({
+  default: {
+    prepare: mockSqlPrepare,
+    executeDDL: mockSqlExecuteDDL,
+  },
+}));
+
+vi.mock('@forge/kvs', () => ({
+  kvs: {
+    get: mockKvsGet,
+    set: mockKvsSet,
+  },
+}));
+
+vi.mock('@forge/api', () => ({
+  default: {
+    asUser: () => ({
+      requestTeamworkGraph: mockRequestTeamworkGraph,
+      requestJira: mockRequestJira,
+    }),
+  },
+  route: (strings: TemplateStringsArray, ...values: unknown[]) =>
+    strings.reduce((acc, s, i) => acc + s + (values[i] ?? ''), ''),
+}));
+
+vi.mock('@forge/teamwork-graph', () => ({
+  graph: {
+    setObjects: mockSetObjects,
+  },
+  types: {
+    OperationType: { NORMAL: 'NORMAL', BACKFILL: 'BACKFILL' },
+  },
+}));
+
+import * as store from '../src/store';
+import { fetchTeamworkGraphContext, handleConnectorLifecycleEvent, syncRfcsToTeamworkGraphConnector } from '../src/twg';
+import { runCabWorkflowValidator } from '../src/validator';
+
+function makeRfc(issueKey: string, proposedRules: RfcRecord['proposedRules'], waivers: RfcRecord['waivers'] = [], unknowns: RfcRecord['unknownReferences'] = []): RfcRecord {
+  return {
+    issueKey,
+    projectKey: 'CAB',
+    title: `RFC ${issueKey}`,
+    ownerTeam: 'Clinical Data Platform',
+    framework: 'HIPAA_CLINICAL',
+    sourceFormat: 'zonediff_json',
+    sourceLabel: 'sample.json',
+    zones: HOSPITAL_HIPAA_ZONES,
+    baselineRules: HOSPITAL_BASELINE_RULES,
+    proposedRules: proposedRules.map((r) => ({ ...r, rfcIssueKey: issueKey })),
+    unknownReferences: unknowns,
+    waivers,
+    lastVerdict: 'BLOCKED',
+    lastProofDigest: 'abc',
+    updatedAt: '2026-12-13T10:00:00.000Z',
+  };
+}
+
+describe('Forge backend: workflow validator and Teamwork Graph integration', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSqlExecuteDDL.mockResolvedValue({ rows: [] });
+    mockKvsGet.mockResolvedValue(undefined);
+    mockKvsSet.mockResolvedValue(undefined);
+  });
+
+  it('allows unrelated ordinary Jira tasks to transition freely through the CAB workflow validator', async () => {
+    mockSqlPrepare.mockReturnValue({
+      bindParams: () => ({ execute: async () => ({ rows: [] }) }),
+      execute: async () => ({ rows: [] }),
+    });
+    const res = await runCabWorkflowValidator({ issue: { key: 'CAB-999' } });
+    expect(res.result).toBe(true);
+    expect(res.errorMessage).toBeUndefined();
+  });
+
+  it('blocks transition when cross-RFC compositional HIPAA breach exists across project RFCs', async () => {
+    const scenario = DEMO_SCENARIOS[0];
+    const rfcA = makeRfc('CAB-12', scenario.rfcs[0].proposedRules);
+    const rfcB = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
+
+    vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfcB);
+    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
+
+    const res = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toContain('CAB-14');
+    expect(res.errorMessage).toContain('HIPAA-164.312(a)');
+  });
+
+  it('allows transition once proposed CIDR is narrowed to eliminate the compositional breach', async () => {
+    const scenario = DEMO_SCENARIOS[0];
+    const rfcA = makeRfc('CAB-12', scenario.rfcs[0].proposedRules);
+    const narrowedRules = scenario.rfcs[1].proposedRules.map((r) =>
+      r.id === 'rfc-b-app-ehr-broad' ? { ...r, sourceCidr: '10.10.20.14/32' } : r
+    );
+    const rfcB = makeRfc('CAB-14', narrowedRules);
+
+    vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfcB);
+    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
+
+    const res = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
+    expect(res.result).toBe(true);
+  });
+
+  it('blocks transition fail-closed when unresolved dynamic prefix list reference exists', async () => {
+    const rfc = makeRfc(
+      'CAB-20',
+      [],
+      [],
+      [{ id: 'u1', ruleId: 'r1', token: 'pl-09f8a12b', reason: 'Dynamic prefix list', severity: 'HIGH' }]
+    );
+    vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfc);
+    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfc]);
+
+    const res = await runCabWorkflowValidator({ issue: { key: 'CAB-20' } });
+    expect(res.result).toBe(false);
+    expect(res.errorMessage).toContain('pl-09f8a12b');
+  });
+
+  it('executes curated Teamwork Graph queries with compliant operation names and parses nodes', async () => {
+    mockRequestTeamworkGraph.mockImplementation(async (_q: string, _v: unknown, opName: string) => {
+      if (opName === 'zonediff_spaceWorkItems') {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              jiraSpaceWorkItems: {
+                edges: [
+                  {
+                    node: {
+                      id: 'ari:issue:1',
+                      key: 'CAB-12',
+                      title: 'Partner DMZ Bastion',
+                      status: 'In Review',
+                      assignee: { displayName: 'Alice' },
+                    },
+                  },
+                ],
+              },
+            },
+          }),
+        };
+      }
+      if (opName === 'zonediff_spaceTeams') {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianTeamsBySpace: {
+                edges: [{ node: { id: 'team-1', displayName: 'Integration Ops' } }],
+              },
+            },
+          }),
+        };
+      }
+      if (opName === 'zonediff_itemPullRequests') {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              jiraWorkItemLinkedExternalPullRequests: {
+                edges: [{ node: { id: 'pr-1', displayName: 'PR #418: Tighten SG CIDR', url: 'https://github.com/org/infra/pull/418', state: 'OPEN' } }],
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          data: { jiraWorkItemLinkedExternalDeployments: { edges: [] } },
+        }),
+      };
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      cloudId: 'cloud-123',
+      projectKey: 'CAB',
+      projectId: '10001',
+      issueId: '10100',
+    });
+
+    expect(ctx.source).toBe('TEAMWORK_GRAPH');
+    expect(ctx.queriesExecuted).toEqual([
+      'zonediff_spaceWorkItems',
+      'zonediff_spaceTeams',
+      'zonediff_itemPullRequests',
+      'zonediff_itemDeployments',
+    ]);
+    expect(ctx.spaceWorkItems).toHaveLength(1);
+    expect(ctx.spaceTeams[0].name).toBe('Integration Ops');
+    expect(ctx.linkedPullRequests[0].title).toContain('PR #418');
+  });
+
+  it('detects HTTP 200 GraphQL errors from Teamwork Graph and falls back cleanly to Jira REST v3', async () => {
+    mockRequestTeamworkGraph.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        data: null,
+        errors: [{ message: 'DataFetchingException: Org scope not enabled' }],
+      }),
+    });
+    mockRequestJira.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        issues: [
+          {
+            id: '101',
+            key: 'CAB-12',
+            fields: { summary: 'Fallback Issue', status: { name: 'Open' }, assignee: null },
+          },
+        ],
+      }),
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      cloudId: 'cloud-123',
+      projectKey: 'CAB',
+      projectId: '10001',
+    });
+
+    expect(ctx.source).toBe('JIRA_REST_FALLBACK');
+    expect(ctx.spaceWorkItems).toHaveLength(1);
+    expect(ctx.spaceWorkItems[0].key).toBe('CAB-12');
+    expect(ctx.diagnostics.some((d) => d.includes('DataFetchingException'))).toBe(true);
+  });
+
+  it('ingests compliant atlassian:document objects with issueIdOrKeys via graph:connector when connected', async () => {
+    const saveSpy = vi.spyOn(store, 'saveTwgConnection').mockResolvedValue(undefined);
+    vi.spyOn(store, 'getActiveTwgConnection').mockResolvedValue({
+      connectionId: 'conn-twg-001',
+      status: 'CONNECTED',
+      lastEvent: 'CREATED',
+      objectsSynced: 0,
+      updatedAt: '2026-12-13T10:00:00.000Z',
+    });
+    mockRequestJira.mockResolvedValue({
+      ok: true,
+      json: async () => ({ baseUrl: 'https://example-tenant.atlassian.net' }),
+    });
+    mockSetObjects.mockResolvedValue({
+      success: true,
+      results: { accepted: [{ entityType: 'atlassian:document', entityId: { id: 'zonediff-rfc-CAB-14' } }], rejected: [] },
+    });
+
+    const scenario = DEMO_SCENARIOS[0];
+    const rfc = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
+    const evaluation = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: rfc.zones,
+      baselineRules: rfc.baselineRules,
+      proposedRules: rfc.proposedRules,
+    });
+
+    const syncRes = await syncRfcsToTeamworkGraphConnector([
+      { rfc, evaluation, concurrentRfcKeys: ['CAB-12'] },
+    ]);
+
+    expect(syncRes.connectionStatus).toBe('CONNECTED');
+    expect(mockSetObjects).toHaveBeenCalledTimes(1);
+    const callArg = mockSetObjects.mock.calls[0][0];
+    expect(callArg.connectionId).toBe('conn-twg-001');
+    expect(callArg.objects[0].associations.set[0]).toEqual({
+      associationType: 'issueIdOrKeys',
+      values: ['CAB-14'],
+    });
+    expect(callArg.objects[0]['atlassian:document'].type.category).toBe('DOCUMENT');
+    expect(saveSpy).toHaveBeenCalled();
+
+    // Also verify DELETED lifecycle disconnects cleanly
+    const delRes = await handleConnectorLifecycleEvent({
+      action: 'DELETED',
+      connectionId: 'conn-twg-001',
+    });
+    expect(delRes.ok).toBe(true);
+    expect(delRes.action).toBe('DELETED');
+  });
+});

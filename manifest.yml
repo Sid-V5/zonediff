@@ -1,0 +1,71 @@
+modules:
+  jira:issuePanel:
+    - key: zonediff-issue-panel
+      resource: main-ui
+      resolver:
+        function: resolver-fn
+      viewportSize: xlarge
+      title: ZoneDiff Segmentation
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:projectPage:
+    - key: zonediff-project-page
+      resource: main-ui
+      resolver:
+        function: resolver-fn
+      title: ZoneDiff CAB Register
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:workflowValidator:
+    - key: zonediff-cab-gate
+      name: ZoneDiff Segmentation Gate
+      description: Blocks transition when a registered ZoneDiff network RFC has unwaived segmentation breaches.
+      function: cab-gate-fn
+  graph:connector:
+    - key: zonediff-topology-connector
+      name: ZoneDiff Network Topology
+      icons:
+        light: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+        dark: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      objectTypes:
+        - atlassian:document
+      capabilities:
+        replicatesPermissions: false
+        syncFidelity: mirror
+      datasource:
+        onConnectionChange:
+          function: twg-connection-fn
+  sql:
+    - key: zonediff-sql
+      engine: mysql
+  function:
+    - key: resolver-fn
+      handler: index.handler
+    - key: cab-gate-fn
+      handler: index.validateCabTransition
+    - key: twg-connection-fn
+      handler: index.onConnectionChange
+resources:
+  - key: main-ui
+    path: static/ui/dist
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+    - write:object:jira
+    - read:object:jira
+    - delete:object:jira
+    - read:graph:issue:jira
+    - read:graph:team:atlassian
+    - read:graph:user:atlassian
+    - read:graph:pull-request:external
+    - read:graph:deployment:external
+  content:
+    styles:
+      - unsafe-inline
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 512
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/867591c4-c165-46a8-8c47-55018fdfe889

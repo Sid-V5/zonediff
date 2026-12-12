@@ -1,0 +1,28 @@
+{
+  "name": "zonediff",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Deterministic network segmentation and cross-RFC reachability analysis for regulated Jira Change Advisory Boards",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "build:ui": "npm --prefix static/ui run build",
+    "test:ui": "npm --prefix static/ui run test",
+    "build": "npm run build:ui && npm run typecheck",
+    "lint:forge": "forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^8.6.0",
+    "@forge/kvs": "^2.1.4",
+    "@forge/resolver": "^2.0.2",
+    "@forge/sql": "^4.0.12",
+    "@forge/teamwork-graph": "^5.4.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,11 @@
+node_modules/
+static/ui/node_modules/
+static/ui/dist/
+static/ui/screenshots/
+static/ui/test-results/
+static/ui/playwright-report/
+.DS_Store
+*.log
+.env
+.env.*
+coverage/
