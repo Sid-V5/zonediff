@@ -168,8 +168,14 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
     setError(null);
     try {
       const res = await apiSaveRulesPatch(isForge, state.rfc.issueKey, draftRules, draftFramework);
-      setNotice(`Saved updated rules (${res.verdict}) and mirrored updated proof to Teamwork Graph.`);
       await refresh();
+      if (res.syncRes?.connectionStatus === 'CONNECTED' && res.syncRes.ok === false) {
+        setError(`Saved updated rules (${res.verdict}), but Teamwork Graph sync needs a retry: ${res.syncRes.message}`);
+      } else if (res.syncRes?.connectionStatus === 'CONNECTED') {
+        setNotice(`Saved updated rules (${res.verdict}). ${res.syncRes.message}`);
+      } else {
+        setNotice(`Saved updated rules (${res.verdict}).`);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -259,7 +265,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
     setBusyMsg('Recording CAB waiver...');
     setError(null);
     try {
-      await apiRecordWaiver(isForge, {
+      const res = await apiRecordWaiver(isForge, {
         issueKey: state.rfc.issueKey,
         findingId: waiverFindingId,
         rationale: waiverRationale,
@@ -267,8 +273,16 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
       });
       setWaiverFindingId(null);
       setWaiverRationale('');
-      setNotice('Recorded time-bound CAB waiver bound to the current SHA-256 proof digest.');
       await refresh();
+      if (res.syncRes?.connectionStatus === 'CONNECTED' && res.syncRes.ok === false) {
+        setError(`Recorded CAB waiver, but Teamwork Graph sync needs a retry: ${res.syncRes.message}`);
+      } else {
+        setNotice(
+          res.syncRes?.connectionStatus === 'CONNECTED'
+            ? `Recorded time-bound CAB waiver bound to the current SHA-256 proof digest. ${res.syncRes.message}`
+            : 'Recorded time-bound CAB waiver bound to the current SHA-256 proof digest.'
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

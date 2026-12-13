@@ -50,6 +50,7 @@ export interface TwgContextPayload {
 }
 
 export interface TwgSyncPayload {
+  ok?: boolean;
   connectionStatus: 'CONNECTED' | 'AWAITING_ADMIN_CONNECTION';
   connectionId?: string;
   lastSyncAt?: string;
@@ -449,12 +450,13 @@ export async function apiSaveRulesPatch(
   issueKey: string,
   proposedRules: NetworkRule[],
   framework: RegulatoryFrameworkId
-): Promise<{ ok: boolean; verdict: string }> {
+): Promise<{ ok: boolean; verdict: string; syncRes?: TwgSyncPayload }> {
   if (isForge) {
     const bridge = await getForgeBridge();
     return (await bridge.invoke('saveRulesPatch', { issueKey, proposedRules, framework })) as {
       ok: boolean;
       verdict: string;
+      syncRes?: TwgSyncPayload;
     };
   }
   const list = initMockWorkspace();
@@ -464,7 +466,18 @@ export async function apiSaveRulesPatch(
     target.framework = framework;
     target.updatedAt = new Date().toISOString();
   }
-  return { ok: true, verdict: 'UPDATED' };
+  return {
+    ok: true,
+    verdict: 'UPDATED',
+    syncRes: {
+      ok: true,
+      connectionStatus: 'CONNECTED',
+      objectsSynced: list.length + HOSPITAL_HIPAA_ZONES.length,
+      acceptedCount: list.length + HOSPITAL_HIPAA_ZONES.length,
+      rejectedCount: 0,
+      message: `Synced ${list.length + HOSPITAL_HIPAA_ZONES.length} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search updates within a few seconds.`,
+    },
+  };
 }
 
 export async function apiImportConfig(
@@ -554,10 +567,14 @@ export async function apiLoadSingleIssuePreset(
 export async function apiRecordWaiver(
   isForge: boolean,
   payload: { issueKey: string; findingId: string; rationale: string; daysValid: number }
-): Promise<{ ok: boolean; waiver?: CabWaiver }> {
+): Promise<{ ok: boolean; waiver?: CabWaiver; syncRes?: TwgSyncPayload }> {
   if (isForge) {
     const bridge = await getForgeBridge();
-    return (await bridge.invoke('recordWaiver', payload)) as { ok: boolean; waiver?: CabWaiver };
+    return (await bridge.invoke('recordWaiver', payload)) as {
+      ok: boolean;
+      waiver?: CabWaiver;
+      syncRes?: TwgSyncPayload;
+    };
   }
   const list = initMockWorkspace();
   const rfc = list.find((r) => r.issueKey === payload.issueKey);
@@ -612,13 +629,14 @@ export async function apiCreateRemediationTask(
 export async function apiSeedDemoWorkspace(
   isForge: boolean,
   projectKey?: string
-): Promise<{ ok: boolean; createdKeys: string[]; breachIssueKey: string }> {
+): Promise<{ ok: boolean; createdKeys: string[]; breachIssueKey: string; syncRes?: TwgSyncPayload }> {
   if (isForge) {
     const bridge = await getForgeBridge();
     return (await bridge.invoke('seedDemoWorkspace', { projectKey })) as {
       ok: boolean;
       createdKeys: string[];
       breachIssueKey: string;
+      syncRes?: TwgSyncPayload;
     };
   }
   mockRfcs = null;

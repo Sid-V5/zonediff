@@ -42,8 +42,10 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
     setError(null);
     try {
       const res = await apiSeedDemoWorkspace(isForge, state.project.key);
+      const syncTail =
+        res.syncRes?.connectionStatus === 'CONNECTED' ? ` ${res.syncRes.message}` : '';
       setNotice(
-        `Seeded ${res.createdKeys.join(', ')}. Open ${res.breachIssueKey} to inspect the live Cross-RFC Compositional Breach.`
+        `Seeded ${res.createdKeys.join(', ')}. Open ${res.breachIssueKey} to inspect the live Cross-RFC Compositional Breach.${syncTail}`
       );
       await refresh();
     } catch (err) {
@@ -81,7 +83,12 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
   if (!state) {
     return (
       <div className="app-shell">
-        <div className="banner banner-danger">{error ?? 'Failed to load CAB Register.'}</div>
+        <div className="banner banner-danger">
+          <span>{error ?? 'Failed to load CAB Register.'}</span>
+          <button type="button" className="btn btn-sm" onClick={() => void refresh()}>
+            Retry
+          </button>
+        </div>
       </div>
     );
   }

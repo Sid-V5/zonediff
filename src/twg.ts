@@ -43,6 +43,7 @@ export interface TwgOrgContext {
 }
 
 export interface TwgSyncSummary {
+  ok?: boolean;
   connectionStatus: 'CONNECTED' | 'AWAITING_ADMIN_CONNECTION';
   connectionId?: string;
   lastSyncAt?: string;
@@ -50,6 +51,38 @@ export interface TwgSyncSummary {
   acceptedCount?: number;
   rejectedCount?: number;
   message: string;
+}
+
+let lastSequenceNumber = 0;
+
+function nextUpdateSequenceNumber(): number {
+  const next = Math.max(Date.now(), lastSequenceNumber + 1);
+  lastSequenceNumber = next;
+  return next;
+}
+
+function isTransientTwgError(err: unknown): boolean {
+  let current: unknown = err;
+  for (let depth = 0; depth < 4 && current; depth++) {
+    const obj = current as { message?: unknown; code?: unknown; name?: unknown; cause?: unknown };
+    const text = `${String(obj.name ?? '')} ${String(obj.code ?? '')} ${String(obj.message ?? '')}`.toLowerCase();
+    if (
+      text.includes('fetch failed') ||
+      text.includes('und_err_socket') ||
+      text.includes('other side closed') ||
+      text.includes('econnreset') ||
+      text.includes('etimedout') ||
+      text.includes('socket hang up') ||
+      text.includes('429') ||
+      text.includes('502') ||
+      text.includes('503') ||
+      text.includes('504')
+    ) {
+      return true;
+    }
+    current = obj.cause;
+  }
+  return false;
 }
 
 function extractCloudIdFromContext(cloudId?: string): string {
@@ -355,6 +388,7 @@ export async function syncRfcsToTeamworkGraphConnector(
   const conn = await getActiveTwgConnection();
   if (!conn || conn.status !== 'CONNECTED') {
     return {
+      ok: false,
       connectionStatus: 'AWAITING_ADMIN_CONNECTION',
       objectsSynced: 0,
       message:
@@ -364,83 +398,31 @@ export async function syncRfcsToTeamworkGraphConnector(
 
   const siteOrigin = await getSiteOrigin();
   const nowIso = new Date().toISOString();
-  const seq = Date.now();
-  const objects: twgTypes.DocumentObject[] = [];
-  const seenZoneIds = new Set<string>();
 
-  for (const item of rfcs) {
-    const { rfc, evaluation, concurrentRfcKeys } = item;
-    const docText = buildTeamworkGraphDocumentText({
-      issueKey: rfc.issueKey,
-      issueTitle: rfc.title,
-      ownerTeam: rfc.ownerTeam,
-      sourceLabel: rfc.sourceLabel,
-      zones: rfc.zones,
-      proposedRules: rfc.proposedRules,
-      concurrentRfcKeys,
-      evaluation,
-      waivers: rfc.waivers,
-    });
+  const buildObjects = (seq: number): twgTypes.DocumentObject[] => {
+    const objects: twgTypes.DocumentObject[] = [];
+    const seenZoneIds = new Set<string>();
 
-    objects.push({
-      schemaVersion: '2.0',
-      id: `zonediff-rfc-${rfc.issueKey}`,
-      updateSequenceNumber: seq,
-      displayName: `ZoneDiff Proof: ${rfc.issueKey} [${evaluation.verdict}] (${rfc.framework})`,
-      description: docText.summary.slice(0, 500),
-      url: `${siteOrigin}/browse/${rfc.issueKey}`,
-      createdAt: rfc.updatedAt || nowIso,
-      lastUpdatedAt: nowIso,
-      permissions: [
-        {
-          accessControls: [
-            {
-              principals: [{ type: 'ATLASSIAN_WORKSPACE' }],
-            },
-          ],
-        },
-      ],
-      associations: {
-        updateSequenceNumber: seq,
-        lastUpdatedAt: nowIso,
-        set: [
-          {
-            associationType: 'issueIdOrKeys',
-            values: [rfc.issueKey],
-          },
-        ],
-      },
-      'atlassian:document': {
-        type: {
-          category: 'DOCUMENT',
-          mimeType: 'text/plain',
-        },
-        content: {
-          mimeType: 'text/plain',
-          text: docText.summary,
-        },
-        extractedText: docText.extractedText,
-        labels: [
-          'zonediff',
-          'network-segmentation',
-          rfc.framework.toLowerCase(),
-          evaluation.verdict.toLowerCase(),
-        ],
-      },
-    });
+    for (const item of rfcs) {
+      const { rfc, evaluation, concurrentRfcKeys } = item;
+      const docText = buildTeamworkGraphDocumentText({
+        issueKey: rfc.issueKey,
+        issueTitle: rfc.title,
+        ownerTeam: rfc.ownerTeam,
+        sourceLabel: rfc.sourceLabel,
+        zones: rfc.zones,
+        proposedRules: rfc.proposedRules,
+        concurrentRfcKeys,
+        evaluation,
+        waivers: rfc.waivers,
+      });
 
-    for (const zone of rfc.zones) {
-      const zObjId = `zonediff-zone-${rfc.projectKey}-${zone.id}`;
-      if (seenZoneIds.has(zObjId)) continue;
-      seenZoneIds.add(zObjId);
-
-      const zoneSummary = `Network Security Zone ${zone.name} (${zone.tier}, ${zone.sensitivity}). CIDRs: ${zone.cidrs.join(', ') || 'none'}. Owner: ${zone.ownerTeam ?? rfc.ownerTeam}. ${zone.description}`;
       objects.push({
         schemaVersion: '2.0',
-        id: zObjId,
+        id: `zonediff-rfc-${rfc.issueKey}`,
         updateSequenceNumber: seq,
-        displayName: `ZoneDiff Zone: ${zone.name} (${zone.cidrs[0] ?? zone.tier})`,
-        description: zoneSummary.slice(0, 500),
+        displayName: `ZoneDiff Proof: ${rfc.issueKey} [${evaluation.verdict}] (${rfc.framework})`,
+        description: docText.summary.slice(0, 500),
         url: `${siteOrigin}/browse/${rfc.issueKey}`,
         createdAt: rfc.updatedAt || nowIso,
         lastUpdatedAt: nowIso,
@@ -470,17 +452,74 @@ export async function syncRfcsToTeamworkGraphConnector(
           },
           content: {
             mimeType: 'text/plain',
-            text: zoneSummary,
+            text: docText.summary,
           },
-          extractedText: zoneSummary,
-          labels: ['zonediff-zone', zone.tier.toLowerCase(), zone.sensitivity.toLowerCase()],
+          extractedText: docText.extractedText,
+          labels: [
+            'zonediff',
+            'network-segmentation',
+            rfc.framework.toLowerCase(),
+            evaluation.verdict.toLowerCase(),
+          ],
         },
       });
-    }
-  }
 
-  if (objects.length === 0) {
+      for (const zone of rfc.zones) {
+        const zObjId = `zonediff-zone-${rfc.projectKey}-${zone.id}`;
+        if (seenZoneIds.has(zObjId)) continue;
+        seenZoneIds.add(zObjId);
+
+        const zoneSummary = `Network Security Zone ${zone.name} (${zone.tier}, ${zone.sensitivity}). CIDRs: ${zone.cidrs.join(', ') || 'none'}. Owner: ${zone.ownerTeam ?? rfc.ownerTeam}. ${zone.description}`;
+        objects.push({
+          schemaVersion: '2.0',
+          id: zObjId,
+          updateSequenceNumber: seq,
+          displayName: `ZoneDiff Zone: ${zone.name} (${zone.cidrs[0] ?? zone.tier})`,
+          description: zoneSummary.slice(0, 500),
+          url: `${siteOrigin}/browse/${rfc.issueKey}`,
+          createdAt: rfc.updatedAt || nowIso,
+          lastUpdatedAt: nowIso,
+          permissions: [
+            {
+              accessControls: [
+                {
+                  principals: [{ type: 'ATLASSIAN_WORKSPACE' }],
+                },
+              ],
+            },
+          ],
+          associations: {
+            updateSequenceNumber: seq,
+            lastUpdatedAt: nowIso,
+            set: [
+              {
+                associationType: 'issueIdOrKeys',
+                values: [rfc.issueKey],
+              },
+            ],
+          },
+          'atlassian:document': {
+            type: {
+              category: 'DOCUMENT',
+              mimeType: 'text/plain',
+            },
+            content: {
+              mimeType: 'text/plain',
+              text: zoneSummary,
+            },
+            extractedText: zoneSummary,
+            labels: ['zonediff-zone', zone.tier.toLowerCase(), zone.sensitivity.toLowerCase()],
+          },
+        });
+      }
+    }
+    return objects;
+  };
+
+  const initialObjects = buildObjects(nextUpdateSequenceNumber());
+  if (initialObjects.length === 0) {
     return {
+      ok: true,
       connectionStatus: 'CONNECTED',
       connectionId: conn.connectionId,
       lastSyncAt: conn.lastSyncAt,
@@ -491,43 +530,94 @@ export async function syncRfcsToTeamworkGraphConnector(
     };
   }
 
-  try {
-    const res = await graph.setObjects({
-      connectionId: conn.connectionId,
-      operationType: twgTypes.OperationType.NORMAL,
-      objects,
-    });
-    const accepted = res.results?.accepted?.length ?? (res.success ? objects.length : 0);
-    const rejected = res.results?.rejected?.length ?? 0;
+  let lastErrorMsg = 'Unknown ingestion error';
+  const maxAttempts = 2;
 
-    const updatedConn: TwgConnectionState = {
-      ...conn,
-      lastSyncAt: nowIso,
-      objectsSynced: accepted,
-      updatedAt: nowIso,
-    };
-    await saveTwgConnection(updatedConn);
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const objects = attempt === 0 ? initialObjects : buildObjects(nextUpdateSequenceNumber());
+    try {
+      const res = await graph.setObjects({
+        connectionId: conn.connectionId,
+        operationType: twgTypes.OperationType.NORMAL,
+        objects,
+      });
+      const accepted = res.results?.accepted?.length ?? (res.success ? objects.length : 0);
+      const rejected = res.results?.rejected?.length ?? 0;
 
-    return {
-      connectionStatus: 'CONNECTED',
-      connectionId: conn.connectionId,
-      lastSyncAt: nowIso,
-      objectsSynced: accepted,
-      acceptedCount: accepted,
-      rejectedCount: rejected,
-      message: res.success
-        ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (${rejected} rejected). Searchable via Rovo Search.`
-        : `Teamwork Graph sync returned error: ${res.error ?? 'Unknown ingestion error'}`,
-    };
-  } catch (err) {
-    return {
-      connectionStatus: 'CONNECTED',
-      connectionId: conn.connectionId,
-      lastSyncAt: conn.lastSyncAt,
-      objectsSynced: conn.objectsSynced,
-      message: `Teamwork Graph ingestion failed: ${err instanceof Error ? err.message : String(err)}`,
-    };
+      if (!res.success || (rejected > 0 && accepted === 0)) {
+        lastErrorMsg = res.error ?? `Rejected ${rejected} object(s) during Teamwork Graph ingestion`;
+        if (attempt < maxAttempts - 1) {
+          console.warn(`Teamwork Graph setObjects returned unsuccessful on attempt ${attempt + 1}; retrying:`, lastErrorMsg);
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          continue;
+        }
+        return {
+          ok: false,
+          connectionStatus: 'CONNECTED',
+          connectionId: conn.connectionId,
+          lastSyncAt: conn.lastSyncAt,
+          objectsSynced: conn.objectsSynced,
+          acceptedCount: accepted,
+          rejectedCount: rejected,
+          message: `Teamwork Graph sync returned error: ${lastErrorMsg}`,
+        };
+      }
+
+      if (rejected > 0) {
+        console.warn('Teamwork Graph partial rejection:', JSON.stringify(res.results?.rejected ?? []));
+      }
+
+      const updatedConn: TwgConnectionState = {
+        ...conn,
+        lastSyncAt: nowIso,
+        objectsSynced: accepted,
+        updatedAt: nowIso,
+      };
+      await saveTwgConnection(updatedConn);
+
+      return {
+        ok: rejected === 0,
+        connectionStatus: 'CONNECTED',
+        connectionId: conn.connectionId,
+        lastSyncAt: nowIso,
+        objectsSynced: accepted,
+        acceptedCount: accepted,
+        rejectedCount: rejected,
+        message:
+          rejected === 0
+            ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search updates within a few seconds.`
+            : `Synced ${accepted} object(s) to Teamwork Graph with ${rejected} rejected.`,
+      };
+    } catch (err) {
+      lastErrorMsg = err instanceof Error ? err.message : String(err);
+      if (attempt < maxAttempts - 1 && isTransientTwgError(err)) {
+        console.warn(`Transient Teamwork Graph ingestion error (attempt ${attempt + 1}/${maxAttempts}); retrying:`, lastErrorMsg);
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        continue;
+      }
+      return {
+        ok: false,
+        connectionStatus: 'CONNECTED',
+        connectionId: conn.connectionId,
+        lastSyncAt: conn.lastSyncAt,
+        objectsSynced: conn.objectsSynced,
+        acceptedCount: 0,
+        rejectedCount: 0,
+        message: `Teamwork Graph ingestion failed: ${lastErrorMsg}`,
+      };
+    }
   }
+
+  return {
+    ok: false,
+    connectionStatus: 'CONNECTED',
+    connectionId: conn.connectionId,
+    lastSyncAt: conn.lastSyncAt,
+    objectsSynced: conn.objectsSynced,
+    acceptedCount: 0,
+    rejectedCount: 0,
+    message: `Teamwork Graph ingestion failed: ${lastErrorMsg}`,
+  };
 }
 
 export async function handleConnectorLifecycleEvent(event: {

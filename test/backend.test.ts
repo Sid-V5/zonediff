@@ -374,4 +374,110 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     // 5th bound param (approver_name column) must be empty string so no personal name is stored
     expect(bindParams.mock.calls[0][4]).toBe('');
   });
+
+  it('deduplicates concurrent ensureSchema DDL calls and retries transient UND_ERR_SOCKET SQL failures', async () => {
+    store.resetSchemaStateForTest();
+    mockSqlExecuteDDL.mockResolvedValue({ rows: [] });
+
+    await Promise.all([store.ensureSchema(), store.ensureSchema(), store.ensureSchema()]);
+    expect(mockSqlExecuteDDL).toHaveBeenCalledTimes(3);
+
+    const socketErr = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+    });
+
+    let rfcQueryAttempts = 0;
+    mockSqlPrepare.mockImplementation((query: string) => {
+      if (query.includes('FROM zd_rfcs WHERE project_key = ?')) {
+        return {
+          bindParams: () => ({
+            execute: async () => {
+              rfcQueryAttempts++;
+              if (rfcQueryAttempts === 1) throw socketErr;
+              return {
+                rows: [
+                  {
+                    issue_key: 'CAB-21',
+                    project_key: 'CAB',
+                    title: 'RFC CAB-21',
+                    owner_team: 'Clinical Data Platform',
+                    framework: 'HIPAA_CLINICAL',
+                    source_format: 'zonediff_json',
+                    source_label: 'sample.json',
+                    payload_json: JSON.stringify({
+                      zones: HOSPITAL_HIPAA_ZONES,
+                      baselineRules: HOSPITAL_BASELINE_RULES,
+                      proposedRules: [],
+                      unknownReferences: [],
+                    }),
+                    last_verdict: 'VERIFIED_SAFE',
+                    last_proof_digest: 'digest123',
+                    twg_synced_at: null,
+                    twg_object_id: null,
+                    updated_at: '2026-12-13T10:00:00.000Z',
+                  },
+                ],
+              };
+            },
+          }),
+        };
+      }
+      return {
+        bindParams: () => ({ execute: async () => ({ rows: [] }) }),
+        execute: async () => ({ rows: [] }),
+      };
+    });
+
+    const rfcs = await store.listProjectRfcs('CAB');
+    expect(rfcQueryAttempts).toBe(2);
+    expect(rfcs).toHaveLength(1);
+    expect(rfcs[0].issueKey).toBe('CAB-21');
+  });
+
+  it('retries Teamwork Graph setObjects on transient failure with strictly monotonic updateSequenceNumber', async () => {
+    vi.spyOn(store, 'saveTwgConnection').mockResolvedValue(undefined);
+    vi.spyOn(store, 'getActiveTwgConnection').mockResolvedValue({
+      connectionId: 'conn-twg-retry',
+      status: 'CONNECTED',
+      lastEvent: 'CREATED',
+      objectsSynced: 0,
+      updatedAt: '2026-12-13T10:00:00.000Z',
+    });
+    mockRequestJira.mockResolvedValue({
+      ok: true,
+      json: async () => ({ baseUrl: 'https://example-tenant.atlassian.net' }),
+    });
+
+    const socketErr = Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }),
+    });
+    mockSetObjects
+      .mockRejectedValueOnce(socketErr)
+      .mockResolvedValueOnce({
+        success: true,
+        results: { accepted: [{ entityType: 'atlassian:document', entityId: { id: 'zonediff-rfc-CAB-14' } }], rejected: [] },
+      });
+
+    const scenario = DEMO_SCENARIOS[0];
+    const rfc = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
+    const evaluation = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: rfc.zones,
+      baselineRules: rfc.baselineRules,
+      proposedRules: rfc.proposedRules,
+    });
+
+    const syncRes = await syncRfcsToTeamworkGraphConnector([{ rfc, evaluation, concurrentRfcKeys: [] }]);
+    expect(syncRes.ok).toBe(true);
+    expect(mockSetObjects).toHaveBeenCalledTimes(2);
+    const seq1 = mockSetObjects.mock.calls[0][0].objects[0].updateSequenceNumber;
+    const seq2 = mockSetObjects.mock.calls[1][0].objects[0].updateSequenceNumber;
+    expect(seq2).toBeGreaterThan(seq1);
+
+    // Exhausting retries returns ok: false so UI surfaces retry warning instead of false success
+    mockSetObjects.mockRejectedValue(socketErr);
+    const failedRes = await syncRfcsToTeamworkGraphConnector([{ rfc, evaluation, concurrentRfcKeys: [] }]);
+    expect(failedRes.ok).toBe(false);
+    expect(failedRes.message).toContain('Teamwork Graph ingestion failed');
+  });
 });

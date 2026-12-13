@@ -535,8 +535,8 @@ resolver.define('loadSingleIssuePreset', async (req) => {
     };
   }
 
-  const { primaryEval } = await refreshAndSyncProjectRfcs(meta.projectKey, draftRfc);
-  return { ok: true, verdict: primaryEval.verdict };
+  const { primaryEval, syncRes } = await refreshAndSyncProjectRfcs(meta.projectKey, draftRfc);
+  return { ok: true, verdict: primaryEval.verdict, syncRes };
 });
 
 resolver.define('saveRulesPatch', async (req) => {
@@ -557,8 +557,8 @@ resolver.define('saveRulesPatch', async (req) => {
     updatedAt: new Date().toISOString(),
   };
 
-  const { primaryEval } = await refreshAndSyncProjectRfcs(rfc.projectKey, updated);
-  return { ok: true, verdict: primaryEval.verdict, proofDigest: primaryEval.proofDigestSha256 };
+  const { primaryEval, syncRes } = await refreshAndSyncProjectRfcs(rfc.projectKey, updated);
+  return { ok: true, verdict: primaryEval.verdict, proofDigest: primaryEval.proofDigestSha256, syncRes };
 });
 
 resolver.define('recordWaiver', async (req) => {
@@ -595,18 +595,13 @@ resolver.define('recordWaiver', async (req) => {
   await insertWaiver(waiver);
 
   const refreshed = await getRfcRecord(issueKey);
+  let syncRes: TwgSyncSummary | undefined;
   if (refreshed) {
-    const nextEval = evaluateRfcWithSiblings(refreshed, siblings).evaluation;
-    refreshed.lastVerdict = nextEval.verdict;
-    refreshed.lastProofDigest = nextEval.proofDigestSha256;
-    await upsertRfcRecord(refreshed, {
-      findingCount: nextEval.findings.length,
-      unknownCount: nextEval.unknownReferences.length,
-      topReason: nextEval.findings[0]?.title ?? '',
-    });
+    const res = await refreshAndSyncProjectRfcs(refreshed.projectKey, refreshed);
+    syncRes = res.syncRes;
   }
 
-  return { ok: true, waiver };
+  return { ok: true, waiver, syncRes };
 });
 
 resolver.define('attachProof', async (req) => {
@@ -737,6 +732,17 @@ resolver.define('seedDemoWorkspace', async (req) => {
   }
 
   const syncRes = await syncRfcsToTeamworkGraphConnector(syncPayloads);
+  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
+    for (const item of syncPayloads) {
+      item.rfc.twgSyncedAt = syncRes.lastSyncAt;
+      item.rfc.twgObjectId = `zonediff-rfc-${item.rfc.issueKey}`;
+      await upsertRfcRecord(item.rfc, {
+        findingCount: item.evaluation.findings.length,
+        unknownCount: item.evaluation.unknownReferences.length,
+        topReason: item.evaluation.findings[0]?.title ?? '',
+      });
+    }
+  }
   return {
     ok: true,
     createdKeys,
