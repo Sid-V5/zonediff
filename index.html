@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZoneDiff Privacy Policy</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 760px; margin: 40px auto; padding: 0 20px; color: #172b4d; line-height: 1.6; }
+    h1, h2 { color: #091e42; }
+    code { background: #f4f5f7; padding: 2px 5px; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <h1>ZoneDiff Privacy Policy</h1>
+  <p>Last updated: December 13, 2026</p>
+  <h2>1. Architecture and Data Residency</h2>
+  <p>ZoneDiff is built natively on Atlassian Forge and operates strictly inside Atlassian Cloud (Runs on Atlassian). ZoneDiff declares zero external network fetch permissions and never transmits Jira issues, firewall rules, AWS security groups, Terraform plans, or user identities outside Atlassian's cloud boundary.</p>
+  <h2>2. Data Stored</h2>
+  <p>ZoneDiff stores network zone definitions, rule snapshots, SHA-256 verification digests, Teamwork Graph connector status, and CAB waiver records referencing only opaque Atlassian account IDs inside Atlassian Forge SQL and Forge KVS scoped strictly to the installing Jira Cloud tenant. ZoneDiff does not store personal names, email addresses, or end-user personal data; reviewer display names are resolved on demand from Jira REST APIs.</p>
+  <h2>3. Teamwork Graph Ingestion</h2>
+  <p>When enabled by an administrator, the ZoneDiff Network Topology connector mirrors only IT network topology metadata and CAB verification summaries into Atlassian Teamwork Graph. ZoneDiff does not ingest personal health records (PHI), personal financial records, emails, calendar entries, meeting recordings, or HRIS data.</p>
+  <h2>4. Deletion and Support</h2>
+  <p>Uninstalling ZoneDiff removes access immediately and Atlassian automatically purges tenant-scoped Forge storage per Atlassian's Forge data lifecycle policy. For questions or support, open an issue on the project repository.</p>
+</body>
+</html>
