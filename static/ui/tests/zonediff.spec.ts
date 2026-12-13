@@ -86,4 +86,16 @@ test.describe('ZoneDiff Custom UI end-to-end and visual verification', () => {
     );
     expect(overflow).toBeLessThanOrEqual(2);
   });
+
+  test('renders cleanly in Jira Dark Mode with dark surface tokens and SVG palette', async ({ page }) => {
+    await page.goto('/?surface=issue&issue=CAB-14&theme=dark');
+    await expect(page.getByTestId('registered-issue-panel')).toBeVisible();
+
+    const mode = await page.evaluate(() => document.documentElement.getAttribute('data-color-mode'));
+    const bodyBg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(mode).toBe('dark');
+    expect(bodyBg).toBe('rgb(29, 33, 37)');
+
+    await page.screenshot({ path: resolve(SHOTS_DIR, '06-dark-mode-breach.png'), fullPage: true });
+  });
 });

@@ -602,7 +602,13 @@ resolver.define('attachProof', async (req) => {
 
   const rfc = await getRfcRecord(issueKey);
   if (!rfc) throw new Error(`RFC ${issueKey} not registered.`);
-  const siblings = await listProjectRfcs(rfc.projectKey);
+  const [meta, siblings] = await Promise.all([getIssueMeta(issueKey), listProjectRfcs(rfc.projectKey)]);
+  const twgContext = await fetchTeamworkGraphContext({
+    cloudId: ctx.cloudId,
+    projectKey: meta.projectKey,
+    projectId: meta.projectId,
+    issueId: meta.id,
+  });
   const { evaluation, mergedZones, concurrentRfcKeys } = evaluateRfcWithSiblings(rfc, siblings);
 
   const names = await resolveUserDisplayNames(rfc.waivers.map((w) => w.approverAccountId));
@@ -619,6 +625,7 @@ resolver.define('attachProof', async (req) => {
     zones: mergedZones,
     proposedRules: rfc.proposedRules,
     concurrentRfcKeys,
+    concurrentSource: twgContext.source,
     evaluation,
     waivers: hydratedWaivers,
   });

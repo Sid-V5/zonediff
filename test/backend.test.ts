@@ -3,6 +3,7 @@ import {
   DEMO_SCENARIOS,
   HOSPITAL_BASELINE_RULES,
   HOSPITAL_HIPAA_ZONES,
+  buildCabProofMarkdown,
   evaluateSegmentation,
 } from '../packages/core/src/index';
 import type { RfcRecord } from '../packages/core/src/types';
@@ -679,5 +680,58 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
       (c) => c[1]?.method === 'PUT' && String(c[0]).includes('/comment/cmt-10')
     );
     expect(putCommentCalls).toHaveLength(1);
+  });
+
+  it('uses truthful concurrent RFC provenance wording and EXPIRED waiver status in Markdown proof reports', () => {
+    const scenario = DEMO_SCENARIOS[0];
+    const rfc = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
+    const evaluation = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: rfc.zones,
+      baselineRules: rfc.baselineRules,
+      proposedRules: rfc.proposedRules,
+    });
+
+    const fallbackMd = buildCabProofMarkdown({
+      issueKey: rfc.issueKey,
+      issueTitle: rfc.title,
+      ownerTeam: rfc.ownerTeam,
+      sourceLabel: rfc.sourceLabel,
+      zones: rfc.zones,
+      proposedRules: rfc.proposedRules,
+      concurrentRfcKeys: ['CAB-12'],
+      concurrentSource: 'JIRA_REST_FALLBACK',
+      evaluation,
+      waivers: [
+        {
+          id: 'w-exp',
+          issueKey: 'CAB-14',
+          findingId: 'f-1',
+          approverAccountId: 'acct-1',
+          approverName: 'CAB Reviewer',
+          rationale: 'Temporary approved exception',
+          expiresAt: '2020-01-01T00:00:00.000Z',
+          createdAt: '2019-12-01T00:00:00.000Z',
+          proofDigestAtWaiver: evaluation.proofDigestSha256,
+        },
+      ],
+    });
+    expect(fallbackMd).toContain('concurrent project RFCs');
+    expect(fallbackMd).not.toContain('concurrent Teamwork Graph RFCs');
+    expect(fallbackMd).toContain('[EXPIRED]');
+
+    const liveTwgMd = buildCabProofMarkdown({
+      issueKey: rfc.issueKey,
+      issueTitle: rfc.title,
+      ownerTeam: rfc.ownerTeam,
+      sourceLabel: rfc.sourceLabel,
+      zones: rfc.zones,
+      proposedRules: rfc.proposedRules,
+      concurrentRfcKeys: ['CAB-12'],
+      concurrentSource: 'TEAMWORK_GRAPH',
+      evaluation,
+      waivers: [],
+    });
+    expect(liveTwgMd).toContain('concurrent Teamwork Graph RFCs');
   });
 });

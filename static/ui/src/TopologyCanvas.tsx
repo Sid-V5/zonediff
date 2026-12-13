@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type {
   EvaluationResult,
   NetworkRule,
@@ -40,13 +40,22 @@ const TIER_LABELS: Record<ZoneTier, string> = {
   OT_INDUSTRIAL: 'OT Industrial',
 };
 
-const TIER_COLORS: Record<ZoneTier, { bg: string; border: string; badge: string; badgeText: string }> = {
+const TIER_COLORS_LIGHT: Record<ZoneTier, { bg: string; border: string; badge: string; badgeText: string }> = {
   EXTERNAL: { bg: '#fff4e5', border: '#e69500', badge: '#ffe2bd', badgeText: '#7a4100' },
   DMZ: { bg: '#fffaf0', border: '#d99b26', badge: '#fff0c2', badgeText: '#7a4f01' },
   CORPORATE: { bg: '#f4f5f7', border: '#8993a4', badge: '#ebecf0', badgeText: '#42526e' },
   APPLICATION: { bg: '#f0f7ff', border: '#4c9aff', badge: '#deebff', badgeText: '#0747a6' },
   RESTRICTED_DATA: { bg: '#fff5f5', border: '#e5695f', badge: '#ffebe6', badgeText: '#ae2e24' },
   OT_INDUSTRIAL: { bg: '#fff5f5', border: '#c9372c', badge: '#ffebe6', badgeText: '#ae2e24' },
+};
+
+const TIER_COLORS_DARK: Record<ZoneTier, { bg: string; border: string; badge: string; badgeText: string }> = {
+  EXTERNAL: { bg: '#33281b', border: '#e2b203', badge: '#4c3818', badgeText: '#f8e6a0' },
+  DMZ: { bg: '#2e291d', border: '#cf9f02', badge: '#473c17', badgeText: '#f5cd47' },
+  CORPORATE: { bg: '#282e33', border: '#596773', badge: '#38414a', badgeText: '#b6c2cf' },
+  APPLICATION: { bg: '#1c2b41', border: '#579dff', badge: '#09326c', badgeText: '#cce0ff' },
+  RESTRICTED_DATA: { bg: '#361f1d', border: '#f87168', badge: '#42221f', badgeText: '#ffd5d2' },
+  OT_INDUSTRIAL: { bg: '#361f1d', border: '#f87168', badge: '#42221f', badgeText: '#ffd5d2' },
 };
 
 const NODE_W = 166;
@@ -88,6 +97,26 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   const [zoom, setZoom] = useState(1);
   const [hoveredEdge, setHoveredEdge] = useState<VisualEdge | null>(null);
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
+  const [isDark, setIsDark] = useState(
+    () => typeof document !== 'undefined' && document.documentElement.getAttribute('data-color-mode') === 'dark'
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
+    const sync = () => setIsDark(document.documentElement.getAttribute('data-color-mode') === 'dark');
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-mode'] });
+    return () => obs.disconnect();
+  }, []);
+
+  const tierColors = isDark ? TIER_COLORS_DARK : TIER_COLORS_LIGHT;
+  const colHeaderColor = isDark ? '#8c9bab' : '#626f86';
+  const breachStroke = isDark ? '#f87168' : '#c9372c';
+  const proposedStroke = isDark ? '#579dff' : '#0c66e4';
+  const concurrentStroke = isDark ? '#9f8fef' : '#6e5dc6';
+  const baseStroke = isDark ? '#738496' : '#8993a4';
+  const denyStroke = isDark ? '#596773' : '#c1c7d0';
 
   const selectedFinding: SegmentationFinding | undefined = useMemo(() => {
     if (selectedFindingId) {
@@ -354,19 +383,19 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         >
           <defs>
             <marker id="arrow-base" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#8993a4" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={baseStroke} />
             </marker>
             <marker id="arrow-proposed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0c66e4" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={proposedStroke} />
             </marker>
             <marker id="arrow-concurrent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#6e5dc6" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={concurrentStroke} />
             </marker>
             <marker id="arrow-breach" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#c9372c" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={breachStroke} />
             </marker>
             <marker id="arrow-deny" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b3bac5" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill={denyStroke} />
             </marker>
           </defs>
 
@@ -379,7 +408,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
               fontSize="9.5"
               fontWeight="700"
               letterSpacing="0.06em"
-              fill="#626f86"
+              fill={colHeaderColor}
             >
               {col.label}
             </text>
@@ -399,27 +428,27 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                 e.to.zone.id !== selectedZoneId &&
                 !e.isBreach;
 
-              let stroke = '#8993a4';
+              let stroke = baseStroke;
               let marker = 'url(#arrow-base)';
               let strokeWidth = 1.6;
               let dash: string | undefined;
 
               if (e.isBreach) {
-                stroke = '#c9372c';
+                stroke = breachStroke;
                 marker = 'url(#arrow-breach)';
                 strokeWidth = e.isSelectedBreach ? 2.8 : 2.2;
               } else if (isDeny || e.isShadowed) {
-                stroke = '#c1c7d0';
+                stroke = denyStroke;
                 marker = 'url(#arrow-deny)';
                 dash = '4 4';
                 strokeWidth = 1.25;
               } else if (e.isConcurrent) {
-                stroke = '#6e5dc6';
+                stroke = concurrentStroke;
                 marker = 'url(#arrow-concurrent)';
                 dash = '5 3';
                 strokeWidth = 1.9;
               } else if (e.rule.origin === 'PROPOSED_RFC') {
-                stroke = '#0c66e4';
+                stroke = proposedStroke;
                 marker = 'url(#arrow-proposed)';
                 strokeWidth = 2;
               }
@@ -462,19 +491,33 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                         rx={4}
                         fill={
                           e.isBreach
-                            ? '#ffeceb'
+                            ? isDark
+                              ? '#42221f'
+                              : '#ffeceb'
                             : e.isConcurrent
-                              ? '#f3f0ff'
+                              ? isDark
+                                ? '#2b2442'
+                                : '#f3f0ff'
                               : isDeny || e.isShadowed
-                                ? '#f1f2f4'
-                                : '#ffffff'
+                                ? isDark
+                                  ? '#282e33'
+                                  : '#f1f2f4'
+                                : isDark
+                                  ? '#22272b'
+                                  : '#ffffff'
                         }
                         stroke={
                           e.isBreach
-                            ? '#fd9891'
+                            ? isDark
+                              ? '#ae2e24'
+                              : '#fd9891'
                             : e.isConcurrent
-                              ? '#b8acf6'
-                              : '#dcdfe4'
+                              ? isDark
+                                ? '#5e4db2'
+                                : '#b8acf6'
+                              : isDark
+                                ? '#38414a'
+                                : '#dcdfe4'
                         }
                         strokeWidth={1}
                       />
@@ -486,12 +529,14 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                         fontFamily="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
                         fill={
                           e.isBreach
-                            ? '#c9372c'
+                            ? breachStroke
                             : e.isConcurrent
-                              ? '#6e5dc6'
+                              ? concurrentStroke
                               : isDeny || e.isShadowed
-                                ? '#626f86'
-                                : '#172b4d'
+                                ? colHeaderColor
+                                : isDark
+                                  ? '#b6c2cf'
+                                  : '#172b4d'
                         }
                       >
                         {e.label}
@@ -504,7 +549,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
           {/* Zone Nodes */}
           {nodes.map((node) => {
-            const palette = TIER_COLORS[node.zone.tier] ?? TIER_COLORS.APPLICATION;
+            const palette = tierColors[node.zone.tier] ?? tierColors.APPLICATION;
             const inBreach = breachZoneIds.has(node.zone.id);
             const isSelected = selectedZoneId === node.zone.id;
             const cidrText = node.zone.cidrs[0] ?? 'unassigned';
@@ -523,8 +568,8 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   width={NODE_W}
                   height={NODE_H}
                   rx={8}
-                  fill={inBreach ? '#fff7f6' : palette.bg}
-                  stroke={isSelected ? '#0c66e4' : inBreach ? '#c9372c' : palette.border}
+                  fill={inBreach ? (isDark ? '#361f1d' : '#fff7f6') : palette.bg}
+                  stroke={isSelected ? proposedStroke : inBreach ? breachStroke : palette.border}
                   strokeWidth={isSelected || inBreach ? 2 : 1.25}
                 />
                 <rect
@@ -533,14 +578,14 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   width={Math.min(116, tierTag.length * 5.8 + 12)}
                   height={15}
                   rx={3}
-                  fill={inBreach ? '#ffeceb' : palette.badge}
+                  fill={inBreach ? (isDark ? '#42221f' : '#ffeceb') : palette.badge}
                 />
                 <text
                   x={15}
                   y={19.5}
                   fontSize="8.8"
                   fontWeight="700"
-                  fill={inBreach ? '#c9372c' : palette.badgeText}
+                  fill={inBreach ? breachStroke : palette.badgeText}
                 >
                   {tierTag}
                 </text>
@@ -549,7 +594,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   y={41}
                   fontSize="12"
                   fontWeight="700"
-                  fill="#172b4d"
+                  fill={isDark ? '#dee4ea' : '#172b4d'}
                 >
                   {node.zone.name.length > 20 ? `${node.zone.name.slice(0, 19)}...` : node.zone.name}
                 </text>
@@ -558,7 +603,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   y={58}
                   fontSize="10.5"
                   fontFamily="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
-                  fill="#44546f"
+                  fill={isDark ? '#9fadbc' : '#44546f'}
                 >
                   {cidrText}
                 </text>
@@ -592,23 +637,23 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
 
       <div className="canvas-legend">
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#c9372c' }} />
+          <span className="legend-swatch" style={{ background: breachStroke }} />
           Segmentation Breach Path
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#0c66e4' }} />
+          <span className="legend-swatch" style={{ background: proposedStroke }} />
           Proposed RFC Rule
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#6e5dc6' }} />
-          Concurrent Teamwork Graph RFC
+          <span className="legend-swatch" style={{ background: concurrentStroke }} />
+          Concurrent Open RFC
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#8993a4' }} />
+          <span className="legend-swatch" style={{ background: baseStroke }} />
           Baseline Production Rule
         </span>
         <span className="legend-item">
-          <span className="legend-swatch" style={{ background: '#c1c7d0' }} />
+          <span className="legend-swatch" style={{ background: denyStroke }} />
           DENY / Shadowed Rule
         </span>
       </div>

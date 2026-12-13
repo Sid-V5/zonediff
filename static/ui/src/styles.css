@@ -2,6 +2,14 @@
   --bg-page: #f7f8f9;
   --bg-surface: #ffffff;
   --bg-subtle: #f1f2f4;
+  --bg-header: #fafbfc;
+  --bg-canvas: #fbfcfd;
+  --canvas-dot: #dfe1e6;
+  --bg-tooltip: #f8f9fb;
+  --bg-code: #f4f5f7;
+  --bg-selected: #f5f9ff;
+  --bg-critical: #fff9f8;
+  --bg-waived: #f4fdf8;
   --border: #dcdfe4;
   --border-strong: #c1c7d0;
   --ink-primary: #172b4d;
@@ -10,15 +18,20 @@
   --brand: #0c66e4;
   --brand-hover: #0055cc;
   --brand-bg: #e9f2ff;
+  --brand-border: #b3d4ff;
+  --brand-ink: #09326c;
   --danger: #c9372c;
   --danger-bg: #ffeceb;
   --danger-border: #fd9891;
+  --danger-ink: #5d1f1a;
   --warn: #974f0c;
   --warn-bg: #fff7d6;
   --warn-border: #f5cd47;
+  --warn-ink: #533f04;
   --ok: #1f845a;
   --ok-bg: #dcfff1;
   --ok-border: #7ee2b8;
+  --ok-ink: #164b35;
   --purple: #6e5dc6;
   --purple-bg: #f3f0ff;
   --purple-border: #b8acf6;
@@ -26,6 +39,46 @@
   --radius-md: 8px;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+}
+
+html[data-color-mode='dark'] {
+  color-scheme: dark;
+  --bg-page: #1d2125;
+  --bg-surface: #22272b;
+  --bg-subtle: #282e33;
+  --bg-header: #1d2125;
+  --bg-canvas: #1d2125;
+  --canvas-dot: #38414a;
+  --bg-tooltip: #1d2125;
+  --bg-code: #161a1d;
+  --bg-selected: #1c2b41;
+  --bg-critical: #2d1b19;
+  --bg-waived: #192d24;
+  --border: #38414a;
+  --border-strong: #454f59;
+  --ink-primary: #b6c2cf;
+  --ink-secondary: #9fadbc;
+  --ink-muted: #8c9bab;
+  --brand: #579dff;
+  --brand-hover: #85b8ff;
+  --brand-bg: #1c2b41;
+  --brand-border: #09326c;
+  --brand-ink: #cce0ff;
+  --danger: #f87168;
+  --danger-bg: #42221f;
+  --danger-border: #ae2e24;
+  --danger-ink: #ffd5d2;
+  --warn: #f5cd47;
+  --warn-bg: #332e1b;
+  --warn-border: #7f5f01;
+  --warn-ink: #f8e6a0;
+  --ok: #4bce97;
+  --ok-bg: #1c3329;
+  --ok-border: #216e4e;
+  --ok-ink: #baf3db;
+  --purple: #9f8fef;
+  --purple-bg: #2b2442;
+  --purple-border: #5e4db2;
 }
 
 *,
@@ -167,7 +220,7 @@ a:focus-visible {
 .meta-chip.twg-live {
   background: var(--brand-bg);
   color: var(--brand);
-  border-color: #b3d4ff;
+  border-color: var(--brand-border);
 }
 
 .meta-chip.compositional {
@@ -206,6 +259,12 @@ a:focus-visible {
   background: var(--brand);
   border-color: var(--brand);
   color: #ffffff;
+}
+
+html[data-color-mode='dark'] .btn-primary,
+html[data-color-mode='dark'] .btn-ok {
+  color: #1d2125;
+  font-weight: 600;
 }
 
 .btn-primary:hover:not(:disabled) {
@@ -259,25 +318,25 @@ a:focus-visible {
 .banner-danger {
   background: var(--danger-bg);
   border-color: var(--danger-border);
-  color: #5d1f1a;
+  color: var(--danger-ink);
 }
 
 .banner-ok {
   background: var(--ok-bg);
   border-color: var(--ok-border);
-  color: #164b35;
+  color: var(--ok-ink);
 }
 
 .banner-warn {
   background: var(--warn-bg);
   border-color: var(--warn-border);
-  color: #533f04;
+  color: var(--warn-ink);
 }
 
 .banner-info {
   background: var(--brand-bg);
-  border-color: #b3d4ff;
-  color: #09326c;
+  border-color: var(--brand-border);
+  color: var(--brand-ink);
 }
 
 /* Main Topology & Findings Grid */
@@ -309,7 +368,7 @@ a:focus-visible {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #fafbfc;
+  background: var(--bg-header);
 }
 
 .panel-title {
@@ -331,8 +390,8 @@ a:focus-visible {
 /* SVG Topology Canvas */
 .canvas-wrap {
   position: relative;
-  background-color: #fbfcfd;
-  background-image: radial-gradient(#dfe1e6 1px, transparent 1px);
+  background-color: var(--bg-canvas);
+  background-image: radial-gradient(var(--canvas-dot) 1px, transparent 1px);
   background-size: 16px 16px;
   overflow-x: auto;
   overflow-y: hidden;
@@ -365,7 +424,7 @@ a:focus-visible {
 .canvas-tooltip {
   padding: 8px 14px;
   border-top: 1px solid var(--border);
-  background: #f8f9fb;
+  background: var(--bg-tooltip);
   font-size: 12px;
   color: var(--ink-secondary);
   display: flex;
@@ -417,12 +476,12 @@ a:focus-visible {
 
 .finding-card.selected {
   border-color: var(--brand);
-  background: #f5f9ff;
+  background: var(--bg-selected);
 }
 
 .finding-card.critical {
   border-color: var(--danger-border);
-  background: #fff9f8;
+  background: var(--bg-critical);
 }
 
 .finding-card.critical.selected {
@@ -432,7 +491,7 @@ a:focus-visible {
 
 .finding-card.waived {
   border-color: var(--ok-border);
-  background: #f4fdf8;
+  background: var(--bg-waived);
 }
 
 .finding-code.waived {
@@ -453,7 +512,7 @@ a:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 6px 10px;
-  background: #fafbfc;
+  background: var(--bg-header);
   font-size: 12px;
   color: var(--ink-secondary);
 }
@@ -512,7 +571,7 @@ a:focus-visible {
   display: flex;
   gap: 2px;
   border-bottom: 1px solid var(--border);
-  background: #fafbfc;
+  background: var(--bg-header);
   padding: 0 10px;
   overflow-x: auto;
 }
@@ -558,7 +617,7 @@ a:focus-visible {
   font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  background: #fafbfc;
+  background: var(--bg-header);
   white-space: nowrap;
 }
 
@@ -579,7 +638,8 @@ a:focus-visible {
   font-family: var(--font-mono);
   font-size: 12px;
   width: 128px;
-  background: #ffffff;
+  background: var(--bg-surface);
+  color: var(--ink-primary);
 }
 
 .inline-input.port {
@@ -658,7 +718,7 @@ a:focus-visible {
 
 .preset-card:hover {
   border-color: var(--brand);
-  background: #f5f9ff;
+  background: var(--bg-selected);
 }
 
 .preset-title {
@@ -676,7 +736,7 @@ a:focus-visible {
   border: 1.5px dashed var(--border-strong);
   border-radius: var(--radius-md);
   padding: 14px;
-  background: #fafbfc;
+  background: var(--bg-header);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -688,7 +748,7 @@ a:focus-visible {
 }
 
 .code-preview {
-  background: #f4f5f7;
+  background: var(--bg-code);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 10px 12px;
@@ -699,6 +759,7 @@ a:focus-visible {
   max-height: 280px;
   overflow-y: auto;
   margin: 0;
+  color: var(--ink-primary);
 }
 
 .toggle-label {

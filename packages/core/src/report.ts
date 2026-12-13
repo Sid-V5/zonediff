@@ -9,6 +9,7 @@ export interface ProofReportInput {
   zones: SecurityZone[];
   proposedRules: NetworkRule[];
   concurrentRfcKeys: string[];
+  concurrentSource?: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
   evaluation: EvaluationResult;
   waivers: CabWaiver[];
 }
@@ -39,8 +40,12 @@ export function buildCabProofMarkdown(input: ProofReportInput): string {
   lines.push(`- **Proof Digest (SHA-256):** \`${evaluation.proofDigestSha256}\``);
   lines.push(`- **Source Artifact:** ${sourceLabel}`);
   lines.push(`- **Evaluated At (UTC):** ${evaluation.evaluatedAt}`);
+  const concurrentLabel =
+    input.concurrentSource === 'TEAMWORK_GRAPH'
+      ? 'concurrent Teamwork Graph RFCs'
+      : 'concurrent project RFCs';
   lines.push(
-    `- **Rules Evaluated:** ${evaluation.totalRulesEvaluated} total (${evaluation.baselineRuleCount} baseline, ${evaluation.proposedRuleCount} proposed, ${evaluation.concurrentRuleCount} concurrent Teamwork Graph RFCs)`
+    `- **Rules Evaluated:** ${evaluation.totalRulesEvaluated} total (${evaluation.baselineRuleCount} baseline, ${evaluation.proposedRuleCount} proposed, ${evaluation.concurrentRuleCount} ${concurrentLabel})`
   );
   if (concurrentRfcKeys.length > 0) {
     lines.push(`- **Concurrent Open RFCs Analyzed:** ${concurrentRfcKeys.join(', ')}`);
@@ -97,9 +102,11 @@ export function buildCabProofMarkdown(input: ProofReportInput): string {
   if (waivers.length > 0) {
     lines.push('## Recorded CAB Waivers');
     for (const w of waivers) {
-      const valid = w.proofDigestAtWaiver === evaluation.proofDigestSha256;
+      const expired = Number.isFinite(Date.parse(w.expiresAt)) && Date.parse(w.expiresAt) <= Date.now();
+      const valid = !expired && w.proofDigestAtWaiver === evaluation.proofDigestSha256;
+      const statusLabel = expired ? 'EXPIRED' : valid ? 'ACTIVE' : 'SUPERSEDED BY RULE EDIT';
       lines.push(
-        `- **${w.findingId}** by ${w.approverName} (expires ${w.expiresAt}) [${valid ? 'ACTIVE' : 'SUPERSEDED BY RULE EDIT'}]: ${w.rationale}`
+        `- **${w.findingId}** by ${w.approverName} (expires ${w.expiresAt}) [${statusLabel}]: ${w.rationale}`
       );
     }
     lines.push('');

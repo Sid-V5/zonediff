@@ -19,14 +19,14 @@
    - Integration Ops RFC (`Partner DMZ -> Bastion Jump Tier` TCP/443): safe in isolation.
    - Clinical Data Platform RFC (`10.10.0.0/16 -> EHR Patient DB` TCP/5432): overlaps `Bastion Jump Tier` (`10.10.2.0/24`) and composes with the Integration Ops RFC into a 2-hop HIPAA 164.312(a) breach, while also including a shadowed rule blocked by a baseline DENY.
    - Radiology Systems RFC (strict `/32` PACS health check): verified safe baseline.
-4. Open the Clinical Data Platform RFC issue and expand the **ZoneDiff Segmentation** panel.
+4. Open the Clinical Data Platform RFC issue. Under the issue title, click the app actions (puzzle-piece) icon and choose **ZoneDiff Segmentation** to open the panel.
 5. Toggle **Cross-RFC TWG Overlay** off and on to observe how concurrent open RFCs combine across the Teamwork Graph.
 6. Click **Simulate Fix: 10.10.20.14/32** (or edit the Source CIDR inline in the Rule Simulator table) and watch the red multi-hop breach path clear and the verdict flip from `BLOCKED` to `VERIFIED SAFE`.
 7. Click **Save & Sync TWG**, then click **Attach Proof (.md)** to attach the canonical SHA-256 Markdown proof directly to the Jira issue.
 
 ## 4. Import Real External Configurations
 
-On any Jira issue, click **Import Config** (or use the empty-state quick presets) to test:
+On any Jira issue, click the app actions (puzzle-piece) icon under the issue title, choose **ZoneDiff Segmentation**, and click **Import Config** (or use the empty-state quick presets) to test:
 - AWS EC2 `describe-security-groups` JSON (including fail-closed AWS Managed Prefix Lists `pl-*` and cross-account SG references).
 - Terraform `terraform show -json` plan output (AWS, Azure NSG, GCP Firewall, plus fail-closed `after_unknown` computed fields).
 - Palo Alto / Fortinet / generic firewall CSV rulebases (first-match DENY precedence).

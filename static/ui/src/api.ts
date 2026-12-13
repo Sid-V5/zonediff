@@ -185,13 +185,19 @@ export async function detectRuntimeSurface(): Promise<RuntimeSurface> {
   if (inIframe) {
     try {
       const bridge = await getForgeBridge();
+      // Enable native Atlassian Design System theming so Jira dark/light mode syncs onto <html>
+      void bridge.view.theme.enable().catch(() => {});
       const ctx = (await Promise.race([
         bridge.view.getContext(),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500)),
       ])) as {
         moduleKey?: string;
+        theme?: { colorMode?: string };
         extension?: { issue?: { key?: string }; project?: { key?: string } };
       } | null;
+      if (ctx?.theme?.colorMode === 'dark' && !document.documentElement.getAttribute('data-color-mode')) {
+        document.documentElement.setAttribute('data-color-mode', 'dark');
+      }
       if (ctx && (ctx.moduleKey || ctx.extension)) {
         const isProject = ctx.moduleKey?.includes('project') && !ctx.extension?.issue?.key;
         return {
@@ -207,6 +213,10 @@ export async function detectRuntimeSurface(): Promise<RuntimeSurface> {
   }
 
   const params = new URLSearchParams(window.location.search);
+  const requestedTheme = params.get('theme');
+  if (requestedTheme === 'dark' || requestedTheme === 'light') {
+    document.documentElement.setAttribute('data-color-mode', requestedTheme);
+  }
   const surface = params.get('surface') === 'project' ? 'project' : 'issue';
   const issueKey = params.get('issue') || 'CAB-14';
   const empty = params.get('empty') === '1';

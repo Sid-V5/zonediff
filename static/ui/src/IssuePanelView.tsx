@@ -103,6 +103,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
       zones: state.rfc.zones,
       proposedRules: draftRules,
       concurrentRfcKeys: includeConcurrentTwg ? state.concurrentRfcKeys ?? [] : [],
+      concurrentSource: state.twgContext.source,
       evaluation: liveEvaluation,
       waivers: state.rfc.waivers,
     });
@@ -963,7 +964,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                     })}
                     {includeConcurrentTwg &&
                       (state.concurrentRules ?? []).map((r) => (
-                        <tr key={`conc-${r.id}`} style={{ background: '#faf8ff' }}>
+                        <tr key={`conc-${r.id}`} style={{ background: 'var(--purple-bg)' }}>
                           <td className="mono">-</td>
                           <td className="mono">{r.priority}</td>
                           <td>
