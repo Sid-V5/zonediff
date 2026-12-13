@@ -72,12 +72,16 @@ export async function resolveUserDisplayNames(accountIds: string[]): Promise<Map
   const map = new Map<string, string>();
   if (uniqueIds.length === 0) return map;
 
-  // Deduplicated accountIds required by /rest/api/3/user/bulk
+  // Deduplicated accountIds required by /rest/api/3/user/bulk.
+  // Use URLSearchParams so Forge's route tag does not percent-encode '=' and '&'.
   for (let i = 0; i < uniqueIds.length; i += 50) {
     const chunk = uniqueIds.slice(i, i + 50);
-    const qs = chunk.map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
+    const params = new URLSearchParams();
+    for (const id of chunk) {
+      params.append('accountId', id);
+    }
     try {
-      const res = await api.asUser().requestJira(route`/rest/api/3/user/bulk?${qs}`, {
+      const res = await api.asUser().requestJira(route`/rest/api/3/user/bulk?${params}`, {
         headers: { Accept: 'application/json' },
       });
       if (res.ok) {
@@ -89,9 +93,11 @@ export async function resolveUserDisplayNames(accountIds: string[]): Promise<Map
             map.set(u.accountId, u.displayName);
           }
         }
+      } else {
+        console.warn(`resolveUserDisplayNames HTTP ${res.status} for ${chunk.length} account(s)`);
       }
-    } catch {
-      // Non-fatal fallback to opaque accountId
+    } catch (err) {
+      console.warn('resolveUserDisplayNames failed:', err);
     }
   }
   return map;
@@ -298,7 +304,35 @@ export async function attachMarkdownProofToIssue(
   filename: string,
   markdown: string,
   commentSummary: string
-): Promise<{ attachmentId: string; filename: string }> {
+): Promise<{ attachmentId: string; filename: string; replacedCount?: number }> {
+  // Replace any prior ZoneDiff proof attachment with the exact same filename to avoid duplicate clutter
+  let replacedCount = 0;
+  try {
+    const existingRes = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/issue/${issueKey}?fields=attachment`, {
+        headers: { Accept: 'application/json' },
+      });
+    if (existingRes.ok) {
+      const issueData = (await existingRes.json()) as {
+        fields?: { attachment?: Array<{ id: string; filename: string }> };
+      };
+      const priorProofs = (issueData.fields?.attachment ?? []).filter((a) => a.filename === filename);
+      for (const prior of priorProofs) {
+        const delRes = await api.asUser().requestJira(route`/rest/api/3/attachment/${prior.id}`, {
+          method: 'DELETE',
+        });
+        if (delRes.ok) {
+          replacedCount++;
+        } else {
+          console.warn(`Could not remove prior proof attachment ${prior.id}: HTTP ${delRes.status}`);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn(`Pre-upload proof deduplication failed for ${issueKey}:`, err);
+  }
+
   const boundary = `----ZoneDiffBoundary${Date.now()}`;
   const body =
     `--${boundary}\r\n` +
@@ -325,20 +359,53 @@ export async function attachMarkdownProofToIssue(
   const uploaded = (await res.json()) as Array<{ id: string; filename: string }>;
   const first = uploaded[0];
 
-  // Post concise audit note comment
+  // Update existing ZoneDiff proof comment in place if present, otherwise post a new comment
   try {
-    await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ body: adfParagraph(commentSummary) }),
-    });
-  } catch {
-    // Non-fatal
+    let existingCommentId: string | null = null;
+    const commentsRes = await api
+      .asUser()
+      .requestJira(route`/rest/api/3/issue/${issueKey}/comment?orderBy=-created&maxResults=25`, {
+        headers: { Accept: 'application/json' },
+      });
+    if (commentsRes.ok) {
+      const commentsData = (await commentsRes.json()) as {
+        comments?: Array<{ id: string; body?: unknown }>;
+      };
+      const match = (commentsData.comments ?? []).find((c) =>
+        JSON.stringify(c.body ?? '').includes('ZoneDiff CAB Segmentation Proof attached')
+      );
+      if (match) existingCommentId = match.id;
+    }
+
+    if (existingCommentId) {
+      const putRes = await api
+        .asUser()
+        .requestJira(route`/rest/api/3/issue/${issueKey}/comment/${existingCommentId}`, {
+          method: 'PUT',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: adfParagraph(commentSummary) }),
+        });
+      if (!putRes.ok) {
+        console.warn(`Failed to update existing proof comment ${existingCommentId}: HTTP ${putRes.status}`);
+      }
+    } else {
+      const postRes = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: adfParagraph(commentSummary) }),
+      });
+      if (!postRes.ok) {
+        console.warn(`Failed to post proof comment on ${issueKey}: HTTP ${postRes.status}`);
+      }
+    }
+  } catch (err) {
+    console.warn(`Proof comment sync failed on ${issueKey}:`, err);
   }
 
   return {
     attachmentId: first?.id ?? 'attached',
     filename: first?.filename ?? filename,
+    replacedCount,
   };
 }
 

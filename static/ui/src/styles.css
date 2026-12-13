@@ -334,8 +334,9 @@ a:focus-visible {
   background-color: #fbfcfd;
   background-image: radial-gradient(#dfe1e6 1px, transparent 1px);
   background-size: 16px 16px;
-  overflow: auto;
-  min-height: 360px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-height: 240px;
 }
 
 .canvas-legend {
@@ -427,6 +428,39 @@ a:focus-visible {
 .finding-card.critical.selected {
   border-color: var(--danger);
   background: var(--danger-bg);
+}
+
+.finding-card.waived {
+  border-color: var(--ok-border);
+  background: #f4fdf8;
+}
+
+.finding-code.waived {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.inline-waiver-box {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  cursor: default;
+}
+
+.diag-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  background: #fafbfc;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.diag-details summary {
+  cursor: pointer;
+  font-weight: 500;
 }
 
 .finding-head {
@@ -682,9 +716,10 @@ a:focus-visible {
   inset: 0;
   background: rgba(9, 30, 66, 0.45);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 16px;
+  padding: 24px 16px;
+  overflow-y: auto;
   z-index: 40;
 }
 

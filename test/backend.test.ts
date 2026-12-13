@@ -39,8 +39,25 @@ vi.mock('@forge/api', () => ({
       requestJira: mockRequestJira,
     }),
   },
-  route: (strings: TemplateStringsArray, ...values: unknown[]) =>
-    strings.reduce((acc, s, i) => acc + s + (values[i] ?? ''), ''),
+  // Mirror @forge/api safeUrl.js query encoding so raw query strings fail tests immediately
+  route: (strings: TemplateStringsArray, ...values: unknown[]) => {
+    let mode: 'path' | 'query' = 'path';
+    let out = '';
+    for (let i = 0; i < strings.length; i++) {
+      const frag = strings[i];
+      if (frag.includes('?') || frag.includes('#')) mode = 'query';
+      out += frag;
+      if (i < values.length) {
+        const val = values[i];
+        if (mode === 'query') {
+          out += val instanceof URLSearchParams ? val.toString() : encodeURIComponent(String(val ?? ''));
+        } else {
+          out += String(val ?? '');
+        }
+      }
+    }
+    return out;
+  },
 }));
 
 vi.mock('@forge/teamwork-graph', () => ({
@@ -145,8 +162,10 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
   });
 
   it('executes curated Teamwork Graph queries with compliant operation names and parses nodes', async () => {
-    mockRequestTeamworkGraph.mockImplementation(async (_q: string, _v: unknown, opName: string) => {
+    mockRequestTeamworkGraph.mockImplementation(async (query: string, _v: unknown, opName: string) => {
       if (opName === 'zonediff_spaceWorkItems') {
+        expect(query).toContain('... on JiraWorkItem');
+        expect(query).toContain('summary');
         return {
           ok: true,
           json: async () => ({
@@ -157,9 +176,9 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
                     node: {
                       id: 'ari:issue:1',
                       key: 'CAB-12',
-                      title: 'Partner DMZ Bastion',
-                      status: 'In Review',
-                      assignee: { displayName: 'Alice' },
+                      summary: 'Partner DMZ Bastion',
+                      status: { name: 'In Review' },
+                      assignee: { name: 'Alice' },
                     },
                   },
                 ],
@@ -169,6 +188,7 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
         };
       }
       if (opName === 'zonediff_spaceTeams') {
+        expect(query).toContain('... on AtlassianTeam');
         return {
           ok: true,
           json: async () => ({
@@ -181,17 +201,20 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
         };
       }
       if (opName === 'zonediff_itemPullRequests') {
+        expect(query).toContain('... on ExternalPullRequest');
+        expect(query).toContain('status');
         return {
           ok: true,
           json: async () => ({
             data: {
               jiraWorkItemLinkedExternalPullRequests: {
-                edges: [{ node: { id: 'pr-1', displayName: 'PR #418: Tighten SG CIDR', url: 'https://github.com/org/infra/pull/418', state: 'OPEN' } }],
+                edges: [{ node: { id: 'pr-1', displayName: 'PR #418: Tighten SG CIDR', url: 'https://github.com/org/infra/pull/418', status: 'OPEN' } }],
               },
             },
           }),
         };
       }
+      expect(query).toContain('... on ExternalDeployment');
       return {
         ok: true,
         json: async () => ({
@@ -361,6 +384,8 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     expect(mockRequestJira).toHaveBeenCalledTimes(1);
     const urlCalled = String(mockRequestJira.mock.calls[0][0]);
     expect(urlCalled).toContain('accountId=acct-1');
+    expect(urlCalled).not.toContain('%3D');
+    expect(urlCalled).not.toContain('%26');
     expect(urlCalled.match(/accountId=/g)?.length).toBe(1);
 
     const bindParams = vi.fn().mockReturnValue({ execute: async () => ({ rows: [] }) });
@@ -601,5 +626,58 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     expect(ctx.workItemsSource).toBe('JIRA_REST_FALLBACK');
     expect(ctx.spaceWorkItems[0].key).toBe('CAB-14');
     expect(ctx.spaceTeams[0].name).toBe('Clinical SecOps');
+  });
+
+  it('replaces prior duplicate proof attachment and updates existing ZoneDiff proof comment in place', async () => {
+    mockRequestJira.mockImplementation(async (url: string, init?: { method?: string }) => {
+      const method = init?.method ?? 'GET';
+      if (url.includes('?fields=attachment')) {
+        return {
+          ok: true,
+          json: async () => ({
+            fields: {
+              attachment: [
+                { id: 'att-old-1', filename: 'zonediff-proof-CAB-14.md' },
+                { id: 'att-other', filename: 'firewall.json' },
+              ],
+            },
+          }),
+        };
+      }
+      if (method === 'DELETE' && url.includes('/attachment/att-old-1')) {
+        return { ok: true, status: 204 };
+      }
+      if (method === 'POST' && url.includes('/attachments')) {
+        return { ok: true, json: async () => [{ id: 'att-new-2', filename: 'zonediff-proof-CAB-14.md' }] };
+      }
+      if (method === 'GET' && url.includes('/comment?')) {
+        return {
+          ok: true,
+          json: async () => ({
+            comments: [{ id: 'cmt-10', body: { content: [{ content: [{ text: 'ZoneDiff CAB Segmentation Proof attached (BLOCKED).' }] }] } }],
+          }),
+        };
+      }
+      if (method === 'PUT' && url.includes('/comment/cmt-10')) {
+        return { ok: true, json: async () => ({ id: 'cmt-10' }) };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
+    const res = await jira.attachMarkdownProofToIssue(
+      'CAB-14',
+      'zonediff-proof-CAB-14.md',
+      '# Proof',
+      'ZoneDiff CAB Segmentation Proof attached (VERIFIED_SAFE).'
+    );
+
+    expect(res.attachmentId).toBe('att-new-2');
+    expect(res.replacedCount).toBe(1);
+    const deleteCalls = mockRequestJira.mock.calls.filter((c) => c[1]?.method === 'DELETE');
+    expect(deleteCalls).toHaveLength(1);
+    const putCommentCalls = mockRequestJira.mock.calls.filter(
+      (c) => c[1]?.method === 'PUT' && String(c[0]).includes('/comment/cmt-10')
+    );
+    expect(putCommentCalls).toHaveLength(1);
   });
 });

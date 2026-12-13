@@ -111,24 +111,30 @@ async function runCuratedQuery<T>(
   try {
     const response = await api.asUser().requestTeamworkGraph(query, variables, operationName);
     if (!response.ok) {
-      return { ok: false, error: `${operationName}: HTTP ${response.status}` };
+      const msg = `${operationName}: HTTP ${response.status}`;
+      console.warn('Teamwork Graph HTTP error:', msg);
+      return { ok: false, error: msg };
     }
     const json = (await response.json()) as {
       data?: T;
       errors?: Array<{ message?: string }>;
     };
     if (json.errors && json.errors.length > 0) {
+      const msg = `${operationName}: ${json.errors.map((e) => e.message ?? 'GraphQL error').join('; ')}`;
+      console.warn('Teamwork Graph GraphQL error:', msg);
       return {
         ok: false,
         data: json.data,
-        error: `${operationName}: ${json.errors.map((e) => e.message ?? 'GraphQL error').join('; ')}`,
+        error: msg,
       };
     }
     return { ok: true, data: json.data };
   } catch (err) {
+    const msg = `${operationName}: ${err instanceof Error ? err.message : String(err)}`;
+    console.warn('Teamwork Graph request threw:', msg);
     return {
       ok: false,
-      error: `${operationName}: ${err instanceof Error ? err.message : String(err)}`,
+      error: msg,
     };
   }
 }
@@ -162,9 +168,10 @@ export async function fetchTeamworkGraphContext(params: {
           node?: {
             id?: string;
             key?: string;
+            summary?: string;
             title?: string;
-            status?: string;
-            assignee?: { displayName?: string } | null;
+            status?: { name?: string } | string | null;
+            assignee?: { name?: string; displayName?: string } | null;
           };
         }>;
         pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
@@ -179,12 +186,16 @@ export async function fetchTeamworkGraphContext(params: {
           jiraSpaceWorkItems(spaceAri: $spaceAri, first: 25, after: $after) {
             edges {
               node {
-                id
-                key
-                title
-                status
-                assignee {
-                  displayName
+                ... on JiraWorkItem {
+                  id
+                  key
+                  summary
+                  status {
+                    name
+                  }
+                  assignee {
+                    name
+                  }
                 }
               }
             }
@@ -206,9 +217,9 @@ export async function fetchTeamworkGraphContext(params: {
           .map((n) => ({
             id: n.id ?? n.key!,
             key: n.key!,
-            title: n.title ?? n.key!,
-            status: n.status ?? 'Open',
-            assignee: n.assignee?.displayName ?? 'Unassigned',
+            title: n.summary ?? n.title ?? n.key!,
+            status: typeof n.status === 'string' ? n.status : (n.status?.name ?? 'Open'),
+            assignee: n.assignee?.name ?? n.assignee?.displayName ?? 'Unassigned',
           }));
         spaceWorkItems.push(...pageNodes);
         const nextPageInfo = itemsRes.data.jiraSpaceWorkItems.pageInfo;
@@ -240,8 +251,10 @@ export async function fetchTeamworkGraphContext(params: {
         atlassianTeamsBySpace(spaceAri: $spaceAri, first: 25) {
           edges {
             node {
-              id
-              displayName
+              ... on AtlassianTeam {
+                id
+                displayName
+              }
             }
           }
           pageInfo {
@@ -277,7 +290,9 @@ export async function fetchTeamworkGraphContext(params: {
           node?: {
             id?: string;
             displayName?: string;
+            title?: string;
             url?: string;
+            status?: string;
             state?: string;
           };
         }>;
@@ -288,10 +303,13 @@ export async function fetchTeamworkGraphContext(params: {
         jiraWorkItemLinkedExternalPullRequests(id: $id, first: 25) {
           edges {
             node {
-              id
-              displayName
-              url
-              state
+              ... on ExternalPullRequest {
+                id
+                displayName
+                title
+                url
+                status
+              }
             }
           }
           pageInfo {
@@ -309,9 +327,9 @@ export async function fetchTeamworkGraphContext(params: {
         .filter((n): n is NonNullable<typeof n> => Boolean(n))
         .map((n) => ({
           id: n.id ?? 'pr',
-          title: n.displayName ?? 'Linked Pull Request',
+          title: n.displayName ?? n.title ?? 'Linked Pull Request',
           url: n.url ?? '',
-          state: n.state ?? 'OPEN',
+          state: n.status ?? n.state ?? 'OPEN',
         }));
     } else if (prRes.error) {
       diagnostics.push(prRes.error);
@@ -335,10 +353,12 @@ export async function fetchTeamworkGraphContext(params: {
         jiraWorkItemLinkedExternalDeployments(id: $id, first: 25) {
           edges {
             node {
-              id
-              displayName
-              url
-              state
+              ... on ExternalDeployment {
+                id
+                displayName
+                url
+                state
+              }
             }
           }
           pageInfo {
@@ -628,7 +648,7 @@ export async function syncRfcsToTeamworkGraphConnector(
         rejectedObjectIds,
         message:
           rejected === 0
-            ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search updates within a few seconds.`
+            ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search typically reflects updated proofs within 1 to 3 minutes.`
             : `Synced ${accepted} object(s) to Teamwork Graph with ${rejected} rejected.`,
       };
     } catch (err) {

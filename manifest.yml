@@ -56,6 +56,8 @@ permissions:
     - read:object:jira
     - delete:object:jira
     - read:graph:issue:jira
+    - read:graph:issue-status:jira
+    - read:graph:project:jira
     - read:graph:team:atlassian
     - read:graph:user:atlassian
     - read:graph:pull-request:external

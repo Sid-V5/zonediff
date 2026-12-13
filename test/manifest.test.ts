@@ -26,6 +26,8 @@ describe('Forge manifest invariants', () => {
     expect(manifest).toContain('read:object:jira');
     expect(manifest).toContain('delete:object:jira');
     expect(manifest).toContain('read:graph:issue:jira');
+    expect(manifest).toContain('read:graph:issue-status:jira');
+    expect(manifest).toContain('read:graph:project:jira');
     expect(manifest).toContain('read:graph:team:atlassian');
     expect(manifest).toContain('read:graph:pull-request:external');
     expect(manifest).toContain('read:graph:deployment:external');

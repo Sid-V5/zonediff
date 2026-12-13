@@ -317,7 +317,7 @@ export const DEMO_SCENARIOS: DemoScenarioBundle[] = [
         proposedRules: [
           {
             id: 'rfc-b-app-ehr-broad',
-            name: 'Shared VPC 10.10/16 -> EHR Patient DB (5432)',
+            name: 'Billing ETL Subnet -> EHR Patient DB (5432)',
             priority: 50,
             action: 'ALLOW',
             sourceZoneId: 'clinical_app',

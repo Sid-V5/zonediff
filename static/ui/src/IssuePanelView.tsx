@@ -597,7 +597,14 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
           >
             Attach Proof (.md)
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => setShowImportModal(true)}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setShowImportModal(true);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          >
             Import Config
           </button>
         </div>
@@ -611,7 +618,11 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
       {compositionalFindings.length > 0 && (
         <div className="banner banner-danger" data-testid="compositional-banner">
           <div>
-            <strong>Cross-RFC Compositional Breach Detected via Teamwork Graph:</strong>{' '}
+            <strong>
+              {state.twgContext.source === 'TEAMWORK_GRAPH'
+                ? 'Cross-RFC Compositional Breach Detected via Teamwork Graph:'
+                : 'Cross-RFC Compositional Breach Detected across Concurrent Project RFCs:'}
+            </strong>{' '}
             {compositionalFindings[0].summary}
           </div>
           {compositionalFindings[0].suggestedPatch && (
@@ -666,10 +677,17 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                   const zoneName = (id: string) =>
                     state.rfc!.zones.find((z) => z.id === id)?.name ?? id;
                   const isSelected = selectedFindingId === f.id;
+                  const activeWaiver = state.rfc!.waivers.find(
+                    (w) =>
+                      w.findingId === f.id &&
+                      w.proofDigestAtWaiver === liveEvaluation.proofDigestSha256 &&
+                      (!Number.isFinite(Date.parse(w.expiresAt)) || Date.parse(w.expiresAt) > Date.now())
+                  );
+                  const isWaiverFormOpen = waiverFindingId === f.id;
                   return (
                     <div
                       key={f.id}
-                      className={`finding-card ${f.severity === 'CRITICAL' ? 'critical' : ''} ${isSelected ? 'selected' : ''}`}
+                      className={`finding-card ${activeWaiver ? 'waived' : f.severity === 'CRITICAL' ? 'critical' : ''} ${isSelected ? 'selected' : ''}`}
                       onClick={() => setSelectedFindingId(f.id)}
                       role="button"
                       tabIndex={0}
@@ -678,9 +696,16 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                       }}
                     >
                       <div className="finding-head">
-                        <span className={`finding-code ${f.isCompositional ? 'compositional' : ''}`}>
-                          {f.controlCode}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className={`finding-code ${f.isCompositional ? 'compositional' : ''}`}>
+                            {f.controlCode}
+                          </span>
+                          {activeWaiver && (
+                            <span className="finding-code waived" data-testid="finding-waived-badge">
+                              WAIVED
+                            </span>
+                          )}
+                        </div>
                         <span className="panel-subtitle mono">
                           {f.isCompositional
                             ? `COMPOSITIONAL (${f.involvedRfcKeys.join(' + ')})`
@@ -694,6 +719,12 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                         {f.pathZoneIds.map(zoneName).join(' -> ')}
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--ink-secondary)' }}>{f.summary}</div>
+                      {activeWaiver && (
+                        <div className="panel-subtitle" style={{ color: 'var(--ok)', fontWeight: 500 }}>
+                          Waived by {activeWaiver.approverName} until {activeWaiver.expiresAt.slice(0, 10)}: &ldquo;
+                          {activeWaiver.rationale}&rdquo;
+                        </div>
+                      )}
                       <div className="finding-actions">
                         {f.suggestedPatch && (
                           <button
@@ -718,17 +749,64 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                         >
                           File Jira Task
                         </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setWaiverFindingId(f.id);
-                          }}
-                        >
-                          Record Waiver
-                        </button>
+                        {!activeWaiver && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setWaiverFindingId(isWaiverFormOpen ? null : f.id);
+                            }}
+                          >
+                            {isWaiverFormOpen ? 'Cancel Waiver' : 'Record Waiver'}
+                          </button>
+                        )}
                       </div>
+
+                      {isWaiverFormOpen && !activeWaiver && (
+                        <div
+                          className="inline-waiver-box stack-sm"
+                          onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => e.stopPropagation()}
+                          role="region"
+                          aria-label="Record CAB waiver"
+                        >
+                          <div className="panel-subtitle">
+                            Bound to SHA-256{' '}
+                            <span className="mono">{liveEvaluation.proofDigestSha256.slice(0, 16)}</span>. Any rule edit
+                            automatically invalidates this waiver.
+                          </div>
+                          <textarea
+                            rows={3}
+                            className="input-control"
+                            style={{ width: '100%' }}
+                            placeholder="Compensating control rationale (minimum 10 characters)..."
+                            value={waiverRationale}
+                            onChange={(e) => setWaiverRationale(e.target.value)}
+                          />
+                          <div className="row-between">
+                            <label>
+                              Expiry (days):{' '}
+                              <input
+                                type="number"
+                                min={1}
+                                max={90}
+                                className="inline-input port"
+                                value={waiverDays}
+                                onChange={(e) => setWaiverDays(Number(e.target.value))}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={waiverRationale.trim().length < 10 || Boolean(busyMsg)}
+                              onClick={() => void handleWaiverSubmit()}
+                            >
+                              Sign CAB Waiver
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1051,9 +1129,12 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
               </div>
 
               {state.twgContext.diagnostics.length > 0 && (
-                <div className="panel-subtitle mono">
-                  Diagnostics: {state.twgContext.diagnostics.join(' | ')}
-                </div>
+                <details className="diag-details">
+                  <summary>Technical diagnostics ({state.twgContext.diagnostics.length})</summary>
+                  <div className="panel-subtitle mono" style={{ marginTop: 6 }}>
+                    {state.twgContext.diagnostics.join(' | ')}
+                  </div>
+                </details>
               )}
             </div>
           )}
@@ -1096,55 +1177,6 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
           )}
         </div>
       </div>
-
-      {/* Waiver Modal */}
-      {waiverFindingId && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Record CAB waiver">
-          <div className="modal-card">
-            <div className="panel-header">
-              <h3 className="panel-title">Record Accountable CAB Waiver</h3>
-              <button type="button" className="btn btn-sm" onClick={() => setWaiverFindingId(null)}>
-                Close
-              </button>
-            </div>
-            <div className="panel-body stack-sm">
-              <div className="panel-subtitle">
-                Cryptographically bound to SHA-256 <span className="mono">{liveEvaluation.proofDigestSha256.slice(0, 16)}</span>. Any silent edit to firewall rules automatically invalidates this waiver.
-              </div>
-              <textarea
-                rows={4}
-                className="input-control"
-                style={{ width: '100%' }}
-                placeholder="Compensating control rationale (minimum 10 characters)..."
-                value={waiverRationale}
-                onChange={(e) => setWaiverRationale(e.target.value)}
-              />
-              <label>
-                Expiry (days):{' '}
-                <input
-                  type="number"
-                  min={1}
-                  max={90}
-                  className="inline-input port"
-                  value={waiverDays}
-                  onChange={(e) => setWaiverDays(Number(e.target.value))}
-                />
-              </label>
-              <div className="row-between">
-                <span className="panel-subtitle">Approver identity is recorded from Jira /myself.</span>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={waiverRationale.trim().length < 10 || Boolean(busyMsg)}
-                  onClick={() => void handleWaiverSubmit()}
-                >
-                  Sign CAB Waiver
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Import Modal */}
       {showImportModal && (

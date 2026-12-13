@@ -484,7 +484,7 @@ export async function apiSaveRulesPatch(
       objectsSynced: list.length + HOSPITAL_HIPAA_ZONES.length,
       acceptedCount: list.length + HOSPITAL_HIPAA_ZONES.length,
       rejectedCount: 0,
-      message: `Synced ${list.length + HOSPITAL_HIPAA_ZONES.length} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search updates within a few seconds.`,
+      message: `Synced ${list.length + HOSPITAL_HIPAA_ZONES.length} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search typically reflects updated proofs within 1 to 3 minutes.`,
     },
   };
 }
