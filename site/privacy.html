@@ -16,7 +16,7 @@
   <h2>1. Architecture and Data Residency</h2>
   <p>ZoneDiff is built natively on Atlassian Forge and operates strictly inside Atlassian Cloud (Runs on Atlassian). ZoneDiff declares zero external network fetch permissions and never transmits Jira issues, firewall rules, AWS security groups, Terraform plans, or user identities outside Atlassian's cloud boundary.</p>
   <h2>2. Data Stored</h2>
-  <p>ZoneDiff stores network zone definitions, rule snapshots, SHA-256 verification digests, Teamwork Graph connector status, and accountable CAB waivers inside Atlassian Forge SQL and Forge KVS scoped strictly to the installing Jira Cloud tenant.</p>
+  <p>ZoneDiff stores network zone definitions, rule snapshots, SHA-256 verification digests, Teamwork Graph connector status, and CAB waiver records referencing only opaque Atlassian account IDs inside Atlassian Forge SQL and Forge KVS scoped strictly to the installing Jira Cloud tenant. ZoneDiff does not store personal names, email addresses, or end-user personal data; reviewer display names are resolved on demand from Jira REST APIs.</p>
   <h2>3. Teamwork Graph Ingestion</h2>
   <p>When enabled by an administrator, the ZoneDiff Network Topology connector mirrors only IT network topology metadata and CAB verification summaries into Atlassian Teamwork Graph. ZoneDiff does not ingest personal health records (PHI), personal financial records, emails, calendar entries, meeting recordings, or HRIS data.</p>
   <h2>4. Deletion and Support</h2>

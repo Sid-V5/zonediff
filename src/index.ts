@@ -25,6 +25,7 @@ import {
   getIssueMeta,
   getProjectMeta,
   getSiteOrigin,
+  resolveUserDisplayNames,
 } from './jira';
 import {
   getActiveTwgConnection,
@@ -184,11 +185,21 @@ resolver.define('getIssueState', async (req) => {
     });
   }
 
+  // Resolve Jira display names dynamically at read time without storing personal names in Forge SQL
+  const hydratedWaivers = await (async () => {
+    if (rfc.waivers.length === 0) return rfc.waivers;
+    const names = await resolveUserDisplayNames(rfc.waivers.map((w) => w.approverAccountId));
+    return rfc.waivers.map((w) => ({
+      ...w,
+      approverName: names.get(w.approverAccountId) ?? `Jira User (${w.approverAccountId.slice(0, 8)})`,
+    }));
+  })();
+
   return {
     registered: true,
     issue: meta,
     siteOrigin,
-    rfc: { ...rfc, zones: mergedZones },
+    rfc: { ...rfc, zones: mergedZones, waivers: hydratedWaivers },
     concurrentRules,
     concurrentRfcKeys,
     concurrentRfcs: projectRfcs
@@ -608,6 +619,12 @@ resolver.define('attachProof', async (req) => {
   const siblings = await listProjectRfcs(rfc.projectKey);
   const { evaluation, mergedZones, concurrentRfcKeys } = evaluateRfcWithSiblings(rfc, siblings);
 
+  const names = await resolveUserDisplayNames(rfc.waivers.map((w) => w.approverAccountId));
+  const hydratedWaivers = rfc.waivers.map((w) => ({
+    ...w,
+    approverName: names.get(w.approverAccountId) ?? `Jira User (${w.approverAccountId.slice(0, 8)})`,
+  }));
+
   const markdown = buildCabProofMarkdown({
     issueKey: rfc.issueKey,
     issueTitle: rfc.title,
@@ -617,7 +634,7 @@ resolver.define('attachProof', async (req) => {
     proposedRules: rfc.proposedRules,
     concurrentRfcKeys,
     evaluation,
-    waivers: rfc.waivers,
+    waivers: hydratedWaivers,
   });
 
   const summaryComment =

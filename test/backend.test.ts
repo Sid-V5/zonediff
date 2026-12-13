@@ -52,6 +52,7 @@ vi.mock('@forge/teamwork-graph', () => ({
   },
 }));
 
+import * as jira from '../src/jira';
 import * as store from '../src/store';
 import { fetchTeamworkGraphContext, handleConnectorLifecycleEvent, syncRfcsToTeamworkGraphConnector } from '../src/twg';
 import { runCabWorkflowValidator } from '../src/validator';
@@ -341,5 +342,36 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
 
     expect(pageCalls).toBe(2);
     expect(ctx.spaceWorkItems.map((i) => i.key)).toEqual(['CAB-1', 'CAB-2']);
+  });
+
+  it('deduplicates accountIds before calling /rest/api/3/user/bulk and strips approverName in insertWaiver', async () => {
+    mockRequestJira.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        values: [{ accountId: 'acct-1', displayName: 'CAB Reviewer' }],
+      }),
+    });
+    const names = await jira.resolveUserDisplayNames(['acct-1', 'acct-1', 'unknown', '']);
+    expect(names.get('acct-1')).toBe('CAB Reviewer');
+    expect(mockRequestJira).toHaveBeenCalledTimes(1);
+    const urlCalled = String(mockRequestJira.mock.calls[0][0]);
+    expect(urlCalled).toContain('accountId=acct-1');
+    expect(urlCalled.match(/accountId=/g)?.length).toBe(1);
+
+    const bindParams = vi.fn().mockReturnValue({ execute: async () => ({ rows: [] }) });
+    mockSqlPrepare.mockReturnValue({ bindParams });
+    await store.insertWaiver({
+      id: 'w-1',
+      issueKey: 'CAB-14',
+      findingId: 'f-1',
+      approverAccountId: 'acct-1',
+      approverName: 'Personal Name Should Not Persist',
+      rationale: 'Temporary approved exception',
+      expiresAt: '2026-12-20T00:00:00.000Z',
+      createdAt: '2026-12-13T10:00:00.000Z',
+      proofDigestAtWaiver: 'abc123',
+    });
+    // 5th bound param (approver_name column) must be empty string so no personal name is stored
+    expect(bindParams.mock.calls[0][4]).toBe('');
   });
 });

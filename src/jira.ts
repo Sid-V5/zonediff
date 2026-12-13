@@ -67,6 +67,36 @@ export async function getCurrentUser(): Promise<JiraCurrentUser> {
   };
 }
 
+export async function resolveUserDisplayNames(accountIds: string[]): Promise<Map<string, string>> {
+  const uniqueIds = Array.from(new Set(accountIds.filter((id) => Boolean(id) && id !== 'unknown')));
+  const map = new Map<string, string>();
+  if (uniqueIds.length === 0) return map;
+
+  // Deduplicated accountIds required by /rest/api/3/user/bulk
+  for (let i = 0; i < uniqueIds.length; i += 50) {
+    const chunk = uniqueIds.slice(i, i + 50);
+    const qs = chunk.map((id) => `accountId=${encodeURIComponent(id)}`).join('&');
+    try {
+      const res = await api.asUser().requestJira(route`/rest/api/3/user/bulk?${qs}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          values?: Array<{ accountId?: string; displayName?: string }>;
+        };
+        for (const u of data.values ?? []) {
+          if (u.accountId && u.displayName) {
+            map.set(u.accountId, u.displayName);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal fallback to opaque accountId
+    }
+  }
+  return map;
+}
+
 export async function getIssueMeta(issueKey: string): Promise<JiraIssueMeta> {
   const res = await api
     .asUser()

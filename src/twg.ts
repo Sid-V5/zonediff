@@ -539,6 +539,7 @@ export async function handleConnectorLifecycleEvent(event: {
   const connectionId = event.connectionId ?? event.connection?.id ?? '';
   const action = String(event.action ?? event.eventType ?? 'UPDATED').toUpperCase();
   const nowIso = new Date().toISOString();
+  console.log('ZoneDiff TWG lifecycle event:', JSON.stringify({ action, hasConnectionId: Boolean(connectionId) }));
 
   if (!connectionId) {
     console.warn('onConnectionChange received without connectionId:', JSON.stringify(event));
