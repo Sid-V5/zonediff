@@ -31,7 +31,7 @@ import {
   getActiveTwgConnection,
   getRfcRecord,
   insertWaiver,
-  listProjectRfcs,
+  listLiveProjectRfcs,
   upsertRfcRecord,
 } from './store';
 import {
@@ -145,7 +145,7 @@ resolver.define('getIssueState', async (req) => {
   ]);
 
   const [projectRfcs, twgContext] = await Promise.all([
-    listProjectRfcs(meta.projectKey),
+    listLiveProjectRfcs(meta.projectKey),
     fetchTeamworkGraphContext({
       cloudId: ctx.cloudId,
       projectKey: meta.projectKey,
@@ -229,7 +229,7 @@ resolver.define('getProjectState', async (req) => {
 
   const [project, rfcs, siteOrigin, twgSync] = await Promise.all([
     getProjectMeta(projectKey),
-    listProjectRfcs(projectKey),
+    listLiveProjectRfcs(projectKey),
     getSiteOrigin(),
     getCurrentTwgSyncStatus(),
   ]);
@@ -303,7 +303,7 @@ async function refreshAndSyncProjectRfcs(
   projectKey: string,
   primaryRfc: RfcRecord
 ): Promise<{ primaryEval: EvaluationResult; syncRes: TwgSyncSummary }> {
-  const siblings = await listProjectRfcs(projectKey);
+  const siblings = await listLiveProjectRfcs(projectKey);
   const allProjectRfcs = [
     primaryRfc,
     ...siblings.filter((s) => s.issueKey !== primaryRfc.issueKey),
@@ -359,7 +359,7 @@ resolver.define('importConfig', async (req) => {
 
   const meta = await getIssueMeta(issueKey);
   const existing = await getRfcRecord(issueKey);
-  const siblings = await listProjectRfcs(meta.projectKey);
+  const siblings = await listLiveProjectRfcs(meta.projectKey);
 
   let content = rawText;
   let finalLabel = sourceLabel;
@@ -407,7 +407,7 @@ resolver.define('loadSingleIssuePreset', async (req) => {
   if (!issueKey) throw new Error('Missing issueKey.');
 
   const meta = await getIssueMeta(issueKey);
-  const siblings = await listProjectRfcs(meta.projectKey);
+  const siblings = await listLiveProjectRfcs(meta.projectKey);
   const nowIso = new Date().toISOString();
 
   let draftRfc: RfcRecord;
@@ -566,7 +566,7 @@ resolver.define('recordWaiver', async (req) => {
   const [rfc, user] = await Promise.all([getRfcRecord(issueKey), getCurrentUser()]);
   if (!rfc) throw new Error(`RFC ${issueKey} not found.`);
 
-  const siblings = await listProjectRfcs(rfc.projectKey);
+  const siblings = await listLiveProjectRfcs(rfc.projectKey);
   const { evaluation } = evaluateRfcWithSiblings(rfc, siblings);
   const now = new Date();
   const expires = new Date(now.getTime() + daysValid * 86400 * 1000);
@@ -602,7 +602,7 @@ resolver.define('attachProof', async (req) => {
 
   const rfc = await getRfcRecord(issueKey);
   if (!rfc) throw new Error(`RFC ${issueKey} not registered.`);
-  const [meta, siblings] = await Promise.all([getIssueMeta(issueKey), listProjectRfcs(rfc.projectKey)]);
+  const [meta, siblings] = await Promise.all([getIssueMeta(issueKey), listLiveProjectRfcs(rfc.projectKey)]);
   const twgContext = await fetchTeamworkGraphContext({
     cloudId: ctx.cloudId,
     projectKey: meta.projectKey,
@@ -744,7 +744,7 @@ resolver.define('triggerTwgSync', async (req) => {
   const projectKey = (req.payload?.projectKey as string | undefined) ?? ctx.extension?.project?.key;
   if (!projectKey) throw new Error('Missing projectKey.');
 
-  const rfcs = await listProjectRfcs(projectKey);
+  const rfcs = await listLiveProjectRfcs(projectKey);
   const payloads = rfcs.map((rfc) => {
     const { evaluation, concurrentRfcKeys } = evaluateRfcWithSiblings(rfc, rfcs);
     return { rfc, evaluation, concurrentRfcKeys };

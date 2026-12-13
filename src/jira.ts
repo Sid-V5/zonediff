@@ -442,3 +442,32 @@ export async function listProjectIssuesViaRest(
     assignee: i.fields?.assignee?.displayName ?? 'Unassigned',
   }));
 }
+
+/**
+ * Returns the keys from `issueKeys` that no longer resolve to a Jira issue.
+ * bulkfetch silently omits missing keys, so anything requested but not
+ * returned is treated as deleted. Any request failure returns [] so callers
+ * never drop records on a transient error.
+ */
+export async function findDeletedIssueKeys(issueKeys: string[]): Promise<string[]> {
+  const missing: string[] = [];
+  for (let i = 0; i < issueKeys.length; i += 100) {
+    const batch = issueKeys.slice(i, i + 100);
+    try {
+      const res = await api.asApp().requestJira(route`/rest/api/3/issue/bulkfetch`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ issueIdsOrKeys: batch, fields: ['summary'] }),
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as { issues?: Array<{ key: string }> };
+      const found = new Set((data.issues ?? []).map((issue) => issue.key));
+      for (const key of batch) {
+        if (!found.has(key)) missing.push(key);
+      }
+    } catch {
+      return [];
+    }
+  }
+  return missing;
+}

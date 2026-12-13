@@ -1,5 +1,6 @@
 import { kvs } from '@forge/kvs';
 import sql from '@forge/sql';
+import { findDeletedIssueKeys } from './jira';
 import type { CabWaiver, EvaluationVerdict, RfcRecord } from '../packages/core/src/types';
 
 export interface TwgConnectionState {
@@ -396,6 +397,35 @@ export async function upsertRfcRecord(
     updatedAt: rfc.updatedAt,
   };
   await kvs.set(`gate:${rfc.issueKey}`, cacheEntry);
+}
+
+export async function deleteRfcRecords(issueKeys: string[]): Promise<void> {
+  if (issueKeys.length === 0) return;
+  await ensureSchema();
+  for (const issueKey of issueKeys) {
+    await withSqlRetry(
+      () => sql.prepare('DELETE FROM zd_waivers WHERE issue_key = ?').bindParams(issueKey).execute(),
+      `deleteWaivers:${issueKey}`
+    );
+    await withSqlRetry(
+      () => sql.prepare('DELETE FROM zd_rfcs WHERE issue_key = ?').bindParams(issueKey).execute(),
+      `deleteRfc:${issueKey}`
+    );
+    await kvs.delete(`gate:${issueKey}`);
+  }
+}
+
+/**
+ * Lists a project's registered RFCs, dropping and purging any whose Jira
+ * issue has been deleted so they no longer count as concurrent siblings.
+ */
+export async function listLiveProjectRfcs(projectKey: string): Promise<RfcRecord[]> {
+  const rfcs = await listProjectRfcs(projectKey);
+  if (rfcs.length === 0) return rfcs;
+  const deleted = new Set(await findDeletedIssueKeys(rfcs.map((rfc) => rfc.issueKey)));
+  if (deleted.size === 0) return rfcs;
+  await deleteRfcRecords([...deleted]);
+  return rfcs.filter((rfc) => !deleted.has(rfc.issueKey));
 }
 
 export async function insertWaiver(waiver: CabWaiver): Promise<void> {

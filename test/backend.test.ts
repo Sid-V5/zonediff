@@ -8,12 +8,13 @@ import {
 } from '../packages/core/src/index';
 import type { RfcRecord } from '../packages/core/src/types';
 
-const { mockSqlPrepare, mockSqlExecuteDDL, mockKvsGet, mockKvsSet, mockRequestTeamworkGraph, mockRequestJira, mockSetObjects } =
+const { mockSqlPrepare, mockSqlExecuteDDL, mockKvsGet, mockKvsSet, mockKvsDelete, mockRequestTeamworkGraph, mockRequestJira, mockSetObjects } =
   vi.hoisted(() => ({
     mockSqlPrepare: vi.fn(),
     mockSqlExecuteDDL: vi.fn(),
     mockKvsGet: vi.fn(),
     mockKvsSet: vi.fn(),
+    mockKvsDelete: vi.fn(),
     mockRequestTeamworkGraph: vi.fn(),
     mockRequestJira: vi.fn(),
     mockSetObjects: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@forge/kvs', () => ({
   kvs: {
     get: mockKvsGet,
     set: mockKvsSet,
+    delete: mockKvsDelete,
   },
 }));
 
@@ -37,6 +39,9 @@ vi.mock('@forge/api', () => ({
   default: {
     asUser: () => ({
       requestTeamworkGraph: mockRequestTeamworkGraph,
+      requestJira: mockRequestJira,
+    }),
+    asApp: () => ({
       requestJira: mockRequestJira,
     }),
   },
@@ -124,7 +129,7 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     const rfcB = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
 
     vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfcB);
-    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
+    vi.spyOn(store, 'listLiveProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
 
     const res = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
     expect(res.result).toBe(false);
@@ -141,7 +146,7 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     const rfcB = makeRfc('CAB-14', narrowedRules);
 
     vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfcB);
-    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
+    vi.spyOn(store, 'listLiveProjectRfcs').mockResolvedValueOnce([rfcA, rfcB]);
 
     const res = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
     expect(res.result).toBe(true);
@@ -155,7 +160,7 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
       [{ id: 'u1', ruleId: 'r1', token: 'pl-09f8a12b', reason: 'Dynamic prefix list', severity: 'HIGH' }]
     );
     vi.spyOn(store, 'getRfcRecord').mockResolvedValueOnce(rfc);
-    vi.spyOn(store, 'listProjectRfcs').mockResolvedValueOnce([rfc]);
+    vi.spyOn(store, 'listLiveProjectRfcs').mockResolvedValueOnce([rfc]);
 
     const res = await runCabWorkflowValidator({ issue: { key: 'CAB-20' } });
     expect(res.result).toBe(false);
@@ -463,6 +468,75 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     expect(rfcQueryAttempts).toBe(2);
     expect(rfcs).toHaveLength(1);
     expect(rfcs[0].issueKey).toBe('CAB-21');
+  });
+
+  describe('pruning RFCs whose Jira issue was deleted', () => {
+    const rowFor = (issueKey: string) => ({
+      issue_key: issueKey,
+      project_key: 'CAB',
+      title: `RFC ${issueKey}`,
+      owner_team: 'Clinical Data Platform',
+      framework: 'HIPAA_CLINICAL',
+      source_format: 'zonediff_json',
+      source_label: 'sample.json',
+      payload_json: JSON.stringify({
+        zones: HOSPITAL_HIPAA_ZONES,
+        baselineRules: HOSPITAL_BASELINE_RULES,
+        proposedRules: [],
+        unknownReferences: [],
+      }),
+      last_verdict: 'BLOCKED',
+      last_proof_digest: 'digest',
+      twg_synced_at: null,
+      twg_object_id: null,
+      updated_at: '2026-12-13T10:00:00.000Z',
+    });
+
+    function mockSqlWithRows(deletes: Array<{ query: string; key: unknown }>) {
+      mockSqlExecuteDDL.mockResolvedValue({ rows: [] });
+      mockSqlPrepare.mockImplementation((query: string) => ({
+        bindParams: (...params: unknown[]) => ({
+          execute: async () => {
+            if (query.startsWith('DELETE')) deletes.push({ query, key: params[0] });
+            if (query.includes('FROM zd_rfcs WHERE project_key')) {
+              return { rows: [rowFor('CAB-30'), rowFor('CAB-31')] };
+            }
+            return { rows: [] };
+          },
+        }),
+        execute: async () => ({ rows: [] }),
+      }));
+    }
+
+    it('drops and purges RFCs that bulkfetch no longer returns', async () => {
+      const deletes: Array<{ query: string; key: unknown }> = [];
+      mockSqlWithRows(deletes);
+      mockRequestJira.mockImplementation(async (path: string, init: { body: string }) => {
+        expect(path).toBe('/rest/api/3/issue/bulkfetch');
+        expect(JSON.parse(init.body).issueIdsOrKeys).toEqual(['CAB-30', 'CAB-31']);
+        return { ok: true, json: async () => ({ issues: [{ key: 'CAB-30' }] }) };
+      });
+
+      const rfcs = await store.listLiveProjectRfcs('CAB');
+
+      expect(rfcs.map((r) => r.issueKey)).toEqual(['CAB-30']);
+      expect(deletes.map((d) => d.key)).toEqual(['CAB-31', 'CAB-31']);
+      expect(deletes.some((d) => d.query.includes('zd_rfcs'))).toBe(true);
+      expect(deletes.some((d) => d.query.includes('zd_waivers'))).toBe(true);
+      expect(mockKvsDelete).toHaveBeenCalledWith('gate:CAB-31');
+    });
+
+    it('keeps every RFC when the existence check fails', async () => {
+      const deletes: Array<{ query: string; key: unknown }> = [];
+      mockSqlWithRows(deletes);
+      mockRequestJira.mockResolvedValue({ ok: false, status: 503, json: async () => ({}) });
+
+      const rfcs = await store.listLiveProjectRfcs('CAB');
+
+      expect(rfcs.map((r) => r.issueKey)).toEqual(['CAB-30', 'CAB-31']);
+      expect(deletes).toHaveLength(0);
+      expect(mockKvsDelete).not.toHaveBeenCalled();
+    });
   });
 
   it('retries Teamwork Graph setObjects on transient failure with strictly monotonic updateSequenceNumber', async () => {

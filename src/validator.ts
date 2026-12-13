@@ -1,5 +1,5 @@
 import { evaluateSegmentation, type SecurityZone } from '../packages/core/src/index';
-import { getGateCacheEntry, getRfcRecord, listProjectRfcs } from './store';
+import { getGateCacheEntry, getRfcRecord, listLiveProjectRfcs } from './store';
 
 export interface WorkflowValidatorEvent {
   issue?: {
@@ -46,7 +46,7 @@ export async function runCabWorkflowValidator(
       return { result: true };
     }
 
-    const projectRfcs = await listProjectRfcs(rfc.projectKey);
+    const projectRfcs = await listLiveProjectRfcs(rfc.projectKey);
     let mergedZones = [...rfc.zones];
     const concurrentRules = [];
     for (const other of projectRfcs) {
