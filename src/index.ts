@@ -287,6 +287,63 @@ resolver.define('getProjectState', async (req) => {
   };
 });
 
+async function refreshAndSyncProjectRfcs(
+  projectKey: string,
+  primaryRfc: RfcRecord
+): Promise<{ primaryEval: EvaluationResult; syncRes: TwgSyncSummary }> {
+  const siblings = await listProjectRfcs(projectKey);
+  const allProjectRfcs = [
+    primaryRfc,
+    ...siblings.filter((s) => s.issueKey !== primaryRfc.issueKey),
+  ];
+  const nowIso = new Date().toISOString();
+  const syncPayloads: Array<{
+    rfc: RfcRecord;
+    evaluation: EvaluationResult;
+    concurrentRfcKeys: string[];
+  }> = [];
+
+  let primaryEval: EvaluationResult | null = null;
+
+  for (const rfc of allProjectRfcs) {
+    const { evaluation, concurrentRfcKeys } = evaluateRfcWithSiblings(rfc, allProjectRfcs);
+    if (rfc.issueKey === primaryRfc.issueKey) {
+      primaryEval = evaluation;
+    }
+    const changed =
+      rfc.issueKey === primaryRfc.issueKey ||
+      rfc.lastVerdict !== evaluation.verdict ||
+      rfc.lastProofDigest !== evaluation.proofDigestSha256;
+
+    if (changed) {
+      rfc.lastVerdict = evaluation.verdict;
+      rfc.lastProofDigest = evaluation.proofDigestSha256;
+      rfc.updatedAt = nowIso;
+      await upsertRfcRecord(rfc, {
+        findingCount: evaluation.findings.length,
+        unknownCount: evaluation.unknownReferences.length,
+        topReason: evaluation.findings[0]?.title ?? '',
+      });
+    }
+    syncPayloads.push({ rfc, evaluation, concurrentRfcKeys });
+  }
+
+  const syncRes = await syncRfcsToTeamworkGraphConnector(syncPayloads);
+  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
+    for (const item of syncPayloads) {
+      item.rfc.twgSyncedAt = syncRes.lastSyncAt;
+      item.rfc.twgObjectId = `zonediff-rfc-${item.rfc.issueKey}`;
+      await upsertRfcRecord(item.rfc, {
+        findingCount: item.evaluation.findings.length,
+        unknownCount: item.evaluation.unknownReferences.length,
+        topReason: item.evaluation.findings[0]?.title ?? '',
+      });
+    }
+  }
+
+  return { primaryEval: primaryEval!, syncRes };
+}
+
 resolver.define('importConfig', async (req) => {
   const ctx = req.context as ResolverContext;
   const issueKey = (req.payload?.issueKey as string | undefined) ?? ctx.extension?.issue?.key;
@@ -337,30 +394,8 @@ resolver.define('importConfig', async (req) => {
     updatedAt: nowIso,
   };
 
-  const { evaluation, concurrentRfcKeys } = evaluateRfcWithSiblings(draftRfc, siblings);
-  draftRfc.lastVerdict = evaluation.verdict;
-  draftRfc.lastProofDigest = evaluation.proofDigestSha256;
-
-  await upsertRfcRecord(draftRfc, {
-    findingCount: evaluation.findings.length,
-    unknownCount: evaluation.unknownReferences.length,
-    topReason: evaluation.findings[0]?.title ?? '',
-  });
-
-  const syncRes = await syncRfcsToTeamworkGraphConnector([
-    { rfc: draftRfc, evaluation, concurrentRfcKeys },
-  ]);
-  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
-    draftRfc.twgSyncedAt = syncRes.lastSyncAt;
-    draftRfc.twgObjectId = `zonediff-rfc-${issueKey}`;
-    await upsertRfcRecord(draftRfc, {
-      findingCount: evaluation.findings.length,
-      unknownCount: evaluation.unknownReferences.length,
-      topReason: evaluation.findings[0]?.title ?? '',
-    });
-  }
-
-  return { ok: true, parseNotes: parsed.parseNotes, verdict: evaluation.verdict, syncRes };
+  const { primaryEval, syncRes } = await refreshAndSyncProjectRfcs(meta.projectKey, draftRfc);
+  return { ok: true, parseNotes: parsed.parseNotes, verdict: primaryEval.verdict, syncRes };
 });
 
 resolver.define('loadSingleIssuePreset', async (req) => {
@@ -489,19 +524,8 @@ resolver.define('loadSingleIssuePreset', async (req) => {
     };
   }
 
-  const { evaluation, concurrentRfcKeys } = evaluateRfcWithSiblings(draftRfc, siblings);
-  draftRfc.lastVerdict = evaluation.verdict;
-  draftRfc.lastProofDigest = evaluation.proofDigestSha256;
-
-  await upsertRfcRecord(draftRfc, {
-    findingCount: evaluation.findings.length,
-    unknownCount: evaluation.unknownReferences.length,
-    topReason: evaluation.findings[0]?.title ?? '',
-  });
-
-  await syncRfcsToTeamworkGraphConnector([{ rfc: draftRfc, evaluation, concurrentRfcKeys }]);
-
-  return { ok: true, verdict: evaluation.verdict };
+  const { primaryEval } = await refreshAndSyncProjectRfcs(meta.projectKey, draftRfc);
+  return { ok: true, verdict: primaryEval.verdict };
 });
 
 resolver.define('saveRulesPatch', async (req) => {
@@ -514,7 +538,6 @@ resolver.define('saveRulesPatch', async (req) => {
 
   const proposedRules = req.payload?.proposedRules as NetworkRule[];
   const framework = (req.payload?.framework as RegulatoryFrameworkId | undefined) ?? rfc.framework;
-  const siblings = await listProjectRfcs(rfc.projectKey);
 
   const updated: RfcRecord = {
     ...rfc,
@@ -523,29 +546,8 @@ resolver.define('saveRulesPatch', async (req) => {
     updatedAt: new Date().toISOString(),
   };
 
-  const { evaluation, concurrentRfcKeys } = evaluateRfcWithSiblings(updated, siblings);
-  updated.lastVerdict = evaluation.verdict;
-  updated.lastProofDigest = evaluation.proofDigestSha256;
-
-  await upsertRfcRecord(updated, {
-    findingCount: evaluation.findings.length,
-    unknownCount: evaluation.unknownReferences.length,
-    topReason: evaluation.findings[0]?.title ?? '',
-  });
-
-  const syncRes = await syncRfcsToTeamworkGraphConnector([
-    { rfc: updated, evaluation, concurrentRfcKeys },
-  ]);
-  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
-    updated.twgSyncedAt = syncRes.lastSyncAt;
-    await upsertRfcRecord(updated, {
-      findingCount: evaluation.findings.length,
-      unknownCount: evaluation.unknownReferences.length,
-      topReason: evaluation.findings[0]?.title ?? '',
-    });
-  }
-
-  return { ok: true, verdict: evaluation.verdict, proofDigest: evaluation.proofDigestSha256 };
+  const { primaryEval } = await refreshAndSyncProjectRfcs(rfc.projectKey, updated);
+  return { ok: true, verdict: primaryEval.verdict, proofDigest: primaryEval.proofDigestSha256 };
 });
 
 resolver.define('recordWaiver', async (req) => {

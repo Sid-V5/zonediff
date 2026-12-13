@@ -296,4 +296,50 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     expect(delRes.ok).toBe(true);
     expect(delRes.action).toBe('DELETED');
   });
+
+  it('paginates jiraSpaceWorkItems using endCursor while hasNextPage is true', async () => {
+    let pageCalls = 0;
+    mockRequestTeamworkGraph.mockImplementation(async (_q: string, vars: { after?: string | null }, opName: string) => {
+      if (opName === 'zonediff_spaceWorkItems') {
+        pageCalls++;
+        if (!vars.after) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                jiraSpaceWorkItems: {
+                  edges: [{ node: { id: 'i1', key: 'CAB-1', title: 'Page 1 Item', status: 'Open', assignee: null } }],
+                  pageInfo: { hasNextPage: true, endCursor: 'cursor-page-2' },
+                },
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              jiraSpaceWorkItems: {
+                edges: [{ node: { id: 'i2', key: 'CAB-2', title: 'Page 2 Item', status: 'Open', assignee: null } }],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ data: { atlassianTeamsBySpace: { edges: [] } } }),
+      };
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      cloudId: 'cloud-123',
+      projectKey: 'CAB',
+      projectId: '10001',
+    });
+
+    expect(pageCalls).toBe(2);
+    expect(ctx.spaceWorkItems.map((i) => i.key)).toEqual(['CAB-1', 'CAB-2']);
+  });
 });

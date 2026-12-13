@@ -176,39 +176,62 @@ export async function getRfcRecord(issueKey: string): Promise<RfcRecord | null> 
   return rowToRfc(res.rows[0], waivers);
 }
 
-export async function listProjectRfcs(projectKey: string): Promise<RfcRecord[]> {
+async function listWaiversGroupedByIssue(): Promise<Map<string, CabWaiver[]>> {
   await ensureSchema();
   const res = await sql
-    .prepare<SqlRfcRow>(
-      `SELECT issue_key, project_key, title, owner_team, framework, source_format, source_label,
-              payload_json, last_verdict, last_proof_digest, twg_synced_at, twg_object_id, updated_at
-       FROM zd_rfcs WHERE project_key = ? ORDER BY updated_at DESC`
+    .prepare<SqlWaiverRow>(
+      `SELECT waiver_id, issue_key, finding_id, approver_account_id, approver_name, rationale, expires_at, created_at, proof_digest_at_waiver
+       FROM zd_waivers ORDER BY created_at DESC LIMIT 500`
     )
-    .bindParams(projectKey)
     .execute();
-  const rfcs: RfcRecord[] = [];
-  for (const row of res.rows) {
-    const waivers = await listWaiversForIssue(row.issue_key);
-    rfcs.push(rowToRfc(row, waivers));
+  const map = new Map<string, CabWaiver[]>();
+  for (const r of res.rows) {
+    const list = map.get(r.issue_key) ?? [];
+    list.push({
+      id: r.waiver_id,
+      issueKey: r.issue_key,
+      findingId: r.finding_id,
+      approverAccountId: r.approver_account_id,
+      approverName: r.approver_name,
+      rationale: r.rationale,
+      expiresAt: r.expires_at,
+      createdAt: r.created_at,
+      proofDigestAtWaiver: r.proof_digest_at_waiver,
+    });
+    map.set(r.issue_key, list);
   }
-  return rfcs;
+  return map;
+}
+
+export async function listProjectRfcs(projectKey: string): Promise<RfcRecord[]> {
+  await ensureSchema();
+  const [res, waiversByIssue] = await Promise.all([
+    sql
+      .prepare<SqlRfcRow>(
+        `SELECT issue_key, project_key, title, owner_team, framework, source_format, source_label,
+                payload_json, last_verdict, last_proof_digest, twg_synced_at, twg_object_id, updated_at
+         FROM zd_rfcs WHERE project_key = ? ORDER BY updated_at DESC`
+      )
+      .bindParams(projectKey)
+      .execute(),
+    listWaiversGroupedByIssue(),
+  ]);
+  return res.rows.map((row) => rowToRfc(row, waiversByIssue.get(row.issue_key) ?? []));
 }
 
 export async function listAllRfcs(): Promise<RfcRecord[]> {
   await ensureSchema();
-  const res = await sql
-    .prepare<SqlRfcRow>(
-      `SELECT issue_key, project_key, title, owner_team, framework, source_format, source_label,
-              payload_json, last_verdict, last_proof_digest, twg_synced_at, twg_object_id, updated_at
-       FROM zd_rfcs ORDER BY updated_at DESC LIMIT 100`
-    )
-    .execute();
-  const rfcs: RfcRecord[] = [];
-  for (const row of res.rows) {
-    const waivers = await listWaiversForIssue(row.issue_key);
-    rfcs.push(rowToRfc(row, waivers));
-  }
-  return rfcs;
+  const [res, waiversByIssue] = await Promise.all([
+    sql
+      .prepare<SqlRfcRow>(
+        `SELECT issue_key, project_key, title, owner_team, framework, source_format, source_label,
+                payload_json, last_verdict, last_proof_digest, twg_synced_at, twg_object_id, updated_at
+         FROM zd_rfcs ORDER BY updated_at DESC LIMIT 100`
+      )
+      .execute(),
+    listWaiversGroupedByIssue(),
+  ]);
+  return res.rows.map((row) => rowToRfc(row, waiversByIssue.get(row.issue_key) ?? []));
 }
 
 export async function upsertRfcRecord(

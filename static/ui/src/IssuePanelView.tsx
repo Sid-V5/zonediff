@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   buildCabProofMarkdown,
   evaluateSegmentation,
+  parseCidr,
+  parsePortRange,
   type NetworkRule,
   type RegulatoryFrameworkId,
 } from '../../../packages/core/src/index';
@@ -110,6 +112,43 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
     setDraftRules((prev) => prev.map((r) => (r.id === ruleId ? { ...r, ...patch } : r)));
     setIsDirty(true);
     setNotice(null);
+  };
+
+  const addDraftRule = () => {
+    if (!state?.rfc || state.rfc.zones.length < 2) return;
+    const src = state.rfc.zones[0];
+    const dst = state.rfc.zones[state.rfc.zones.length - 1];
+    const nextPriority = Math.max(10, ...draftRules.map((r) => r.priority)) + 10;
+    const newRule: NetworkRule = {
+      id: `custom-rule-${Date.now()}`,
+      name: `Custom Rule (${src.name} -> ${dst.name})`,
+      priority: nextPriority,
+      action: 'DENY',
+      sourceZoneId: src.id,
+      destZoneId: dst.id,
+      sourceCidr: src.cidrs[0] ?? '10.10.20.14/32',
+      destCidr: dst.cidrs[0] ?? '10.40.8.20/32',
+      protocol: 'tcp',
+      portRange: '443',
+      origin: 'PROPOSED_RFC',
+      rfcIssueKey: state.rfc.issueKey,
+      ownerTeam: state.rfc.ownerTeam,
+      enabled: true,
+    };
+    setDraftRules((prev) => [...prev, newRule]);
+    setIsDirty(true);
+    setNotice('Added new proposed rule in simulator. Edit CIDR/action and click Save & Sync TWG to persist.');
+  };
+
+  const downloadProofMarkdown = () => {
+    if (!state?.rfc || !proofMarkdown) return;
+    const blob = new Blob([proofMarkdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zonediff-proof-${state.rfc.issueKey}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const applySuggestedPatch = (patch: NonNullable<NonNullable<typeof liveEvaluation>['findings'][number]['suggestedPatch']>) => {
@@ -738,103 +777,121 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
 
         <div className="panel-body">
           {activeTab === 'rules' && (
-            <div className="data-table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>Active</th>
-                    <th>Pri</th>
-                    <th>Rule</th>
-                    <th>Action</th>
-                    <th>Source CIDR</th>
-                    <th>Dest CIDR</th>
-                    <th>Port</th>
-                    <th>Origin</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {draftRules.map((r) => (
-                    <tr key={r.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          aria-label={`Toggle ${r.name}`}
-                          checked={r.enabled !== false}
-                          onChange={(e) => updateDraftRule(r.id, { enabled: e.target.checked })}
-                        />
-                      </td>
-                      <td className="mono">{r.priority}</td>
-                      <td>
-                        <strong>{r.name}</strong>
-                        <div className="panel-subtitle">
-                          {state.rfc!.zones.find((z) => z.id === r.sourceZoneId)?.name ?? r.sourceZoneId} -&gt;{' '}
-                          {state.rfc!.zones.find((z) => z.id === r.destZoneId)?.name ?? r.destZoneId}
-                        </div>
-                      </td>
-                      <td>
-                        <select
-                          aria-label={`Action for ${r.name}`}
-                          className="select-control"
-                          value={r.action}
-                          onChange={(e) =>
-                            updateDraftRule(r.id, { action: e.target.value as 'ALLOW' | 'DENY' })
-                          }
-                        >
-                          <option value="ALLOW">ALLOW</option>
-                          <option value="DENY">DENY</option>
-                        </select>
-                      </td>
-                      <td>
-                        <input
-                          aria-label={`Source CIDR for ${r.name}`}
-                          className="inline-input"
-                          value={r.sourceCidr}
-                          onChange={(e) => updateDraftRule(r.id, { sourceCidr: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          aria-label={`Destination CIDR for ${r.name}`}
-                          className="inline-input"
-                          value={r.destCidr}
-                          onChange={(e) => updateDraftRule(r.id, { destCidr: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          aria-label={`Port for ${r.name}`}
-                          className="inline-input port"
-                          value={r.portRange}
-                          onChange={(e) => updateDraftRule(r.id, { portRange: e.target.value })}
-                        />
-                      </td>
-                      <td>
-                        <span className="meta-chip mono">{state.rfc!.issueKey}</span>
-                      </td>
+            <div className="stack-sm">
+              <div className="row-between">
+                <span className="panel-subtitle">
+                  Edit any CIDR, port, or action inline to test segmentation changes in real time. Malformed CIDRs fail closed to MANUAL REVIEW.
+                </span>
+                <button type="button" className="btn btn-sm" onClick={addDraftRule}>
+                  + Add Rule
+                </button>
+              </div>
+              <div className="data-table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Active</th>
+                      <th>Pri</th>
+                      <th>Rule</th>
+                      <th>Action</th>
+                      <th>Source CIDR</th>
+                      <th>Dest CIDR</th>
+                      <th>Port</th>
+                      <th>Origin</th>
                     </tr>
-                  ))}
-                  {includeConcurrentTwg &&
-                    (state.concurrentRules ?? []).map((r) => (
-                      <tr key={`conc-${r.id}`} style={{ background: '#faf8ff' }}>
-                        <td className="mono">-</td>
-                        <td className="mono">{r.priority}</td>
-                        <td>
-                          <strong>{r.name}</strong>
-                          <div className="panel-subtitle">Concurrent open RFC rule (read-only)</div>
-                        </td>
-                        <td className="mono">{r.action}</td>
-                        <td className="mono">{r.sourceCidr}</td>
-                        <td className="mono">{r.destCidr}</td>
-                        <td className="mono">
-                          {r.protocol}/{r.portRange}
-                        </td>
-                        <td>
-                          <span className="meta-chip compositional mono">{r.rfcIssueKey}</span>
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {draftRules.map((r) => {
+                      const badSrc = r.enabled !== false && !parseCidr(r.sourceCidr);
+                      const badDst = r.enabled !== false && !parseCidr(r.destCidr);
+                      const badPort = r.enabled !== false && !parsePortRange(r.portRange);
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <input
+                              type="checkbox"
+                              aria-label={`Toggle ${r.name}`}
+                              checked={r.enabled !== false}
+                              onChange={(e) => updateDraftRule(r.id, { enabled: e.target.checked })}
+                            />
+                          </td>
+                          <td className="mono">{r.priority}</td>
+                          <td>
+                            <strong>{r.name}</strong>
+                            <div className="panel-subtitle">
+                              {state.rfc!.zones.find((z) => z.id === r.sourceZoneId)?.name ?? r.sourceZoneId} -&gt;{' '}
+                              {state.rfc!.zones.find((z) => z.id === r.destZoneId)?.name ?? r.destZoneId}
+                            </div>
+                          </td>
+                          <td>
+                            <select
+                              aria-label={`Action for ${r.name}`}
+                              className="select-control"
+                              value={r.action}
+                              onChange={(e) =>
+                                updateDraftRule(r.id, { action: e.target.value as 'ALLOW' | 'DENY' })
+                              }
+                            >
+                              <option value="ALLOW">ALLOW</option>
+                              <option value="DENY">DENY</option>
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Source CIDR for ${r.name}`}
+                              aria-invalid={badSrc}
+                              className={`inline-input ${badSrc ? 'invalid' : ''}`}
+                              value={r.sourceCidr}
+                              onChange={(e) => updateDraftRule(r.id, { sourceCidr: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Destination CIDR for ${r.name}`}
+                              aria-invalid={badDst}
+                              className={`inline-input ${badDst ? 'invalid' : ''}`}
+                              value={r.destCidr}
+                              onChange={(e) => updateDraftRule(r.id, { destCidr: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <input
+                              aria-label={`Port for ${r.name}`}
+                              aria-invalid={badPort}
+                              className={`inline-input port ${badPort ? 'invalid' : ''}`}
+                              value={r.portRange}
+                              onChange={(e) => updateDraftRule(r.id, { portRange: e.target.value })}
+                            />
+                          </td>
+                          <td>
+                            <span className="meta-chip mono">{state.rfc!.issueKey}</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {includeConcurrentTwg &&
+                      (state.concurrentRules ?? []).map((r) => (
+                        <tr key={`conc-${r.id}`} style={{ background: '#faf8ff' }}>
+                          <td className="mono">-</td>
+                          <td className="mono">{r.priority}</td>
+                          <td>
+                            <strong>{r.name}</strong>
+                            <div className="panel-subtitle">Concurrent open RFC rule (read-only)</div>
+                          </td>
+                          <td className="mono">{r.action}</td>
+                          <td className="mono">{r.sourceCidr}</td>
+                          <td className="mono">{r.destCidr}</td>
+                          <td className="mono">
+                            {r.protocol}/{r.portRange}
+                          </td>
+                          <td>
+                            <span className="meta-chip compositional mono">{r.rfcIssueKey}</span>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -982,6 +1039,14 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
 
           {activeTab === 'proof' && (
             <div className="stack-sm">
+              <div className="row-between">
+                <span className="panel-subtitle">
+                  Canonical SHA-256 Digest: <code className="mono">{liveEvaluation.proofDigestSha256}</code>
+                </span>
+                <button type="button" className="btn btn-sm" onClick={downloadProofMarkdown}>
+                  Download Proof (.md)
+                </button>
+              </div>
               {state.rfc.waivers.length > 0 && (
                 <div className="stack-sm">
                   <strong>Recorded CAB Waivers</strong>

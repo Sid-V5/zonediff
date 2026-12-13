@@ -163,4 +163,126 @@ describe('Solver edge cases, cycle resistance, CIDR continuity, and proof report
     expect(twgDoc.summary).toContain('CAB-14');
     expect(twgDoc.extractedText).toContain('EHR Patient DB');
   });
+
+  it('catches forbidden port-5432 path even when an allowed port-443 path exists between the same zones', () => {
+    const safeHttpsRule: NetworkRule = {
+      id: 'safe-443',
+      name: 'App -> EHR Health 443',
+      priority: 10,
+      action: 'ALLOW',
+      sourceZoneId: 'clinical_app',
+      destZoneId: 'ehr_db',
+      sourceCidr: '10.10.20.10/32',
+      destCidr: '10.40.8.20/32',
+      protocol: 'tcp',
+      portRange: '443',
+      origin: 'BASELINE',
+    };
+    const badPostgresRule: NetworkRule = {
+      id: 'bad-5432',
+      name: 'App -> EHR Postgres 5432',
+      priority: 20,
+      action: 'ALLOW',
+      sourceZoneId: 'clinical_app',
+      destZoneId: 'ehr_db',
+      sourceCidr: '10.10.20.10/32',
+      destCidr: '10.40.8.20/32',
+      protocol: 'tcp',
+      portRange: '5432',
+      origin: 'PROPOSED_RFC',
+      rfcIssueKey: 'CAB-77',
+    };
+    const res = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: HOSPITAL_HIPAA_ZONES,
+      baselineRules: [...HOSPITAL_BASELINE_RULES, safeHttpsRule],
+      proposedRules: [badPostgresRule],
+    });
+    expect(res.verdict).toBe('BLOCKED');
+    expect(res.findings.some((f) => f.controlCode === 'HIPAA-164.312(e)')).toBe(true);
+  });
+
+  it('fails closed to MANUAL_REVIEW when an inline edited CIDR or port is malformed', () => {
+    const malformedRule: NetworkRule = {
+      id: 'bad-cidr',
+      name: 'Typo CIDR Rule',
+      priority: 20,
+      action: 'ALLOW',
+      sourceZoneId: 'clinical_app',
+      destZoneId: 'ehr_db',
+      sourceCidr: '10.10.20.999/32',
+      destCidr: '10.40.8.20/32',
+      protocol: 'tcp',
+      portRange: '99999',
+      origin: 'PROPOSED_RFC',
+      rfcIssueKey: 'CAB-88',
+    };
+    const res = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: HOSPITAL_HIPAA_ZONES,
+      baselineRules: HOSPITAL_BASELINE_RULES,
+      proposedRules: [malformedRule],
+    });
+    expect(res.verdict).toBe('MANUAL_REVIEW');
+    expect(res.unknownReferences.length).toBe(2);
+    expect(res.unknownReferences.map((u) => u.token).sort()).toEqual(['10.10.20.999/32', '99999']);
+  });
+
+  it('evaluates a 200-rule, 12-zone enterprise topology in under 100ms', () => {
+    const zones: SecurityZone[] = Array.from({ length: 12 }, (_, idx) => ({
+      id: `z${idx}`,
+      name: `Zone ${idx}`,
+      tier:
+        idx < 2
+          ? 'DMZ'
+          : idx < 4
+            ? 'CORPORATE'
+            : idx < 10
+              ? 'APPLICATION'
+              : 'RESTRICTED_DATA',
+      cidrs: [`10.${idx}.0.0/24`],
+      description: 'Scale test zone',
+      sensitivity: idx >= 10 ? 'RESTRICTED' : 'INTERNAL',
+    }));
+    const baseline: NetworkRule[] = Array.from({ length: 180 }, (_, idx) => ({
+      id: `b-${idx}`,
+      name: `Base Rule ${idx}`,
+      priority: 10 + idx,
+      action: idx % 9 === 0 ? 'DENY' : 'ALLOW',
+      sourceZoneId: `z${(idx % 6) + 2}`,
+      destZoneId: `z${(idx % 6) + 4}`,
+      sourceCidr: `10.${(idx % 6) + 2}.0.${(idx % 200) + 1}/32`,
+      destCidr: `10.${(idx % 6) + 4}.0.${(idx % 200) + 1}/32`,
+      protocol: 'tcp',
+      portRange: String(8000 + (idx % 20)),
+      origin: 'BASELINE',
+    }));
+    const proposed: NetworkRule[] = Array.from({ length: 20 }, (_, idx) => ({
+      id: `p-${idx}`,
+      name: `Proposed Rule ${idx}`,
+      priority: 300 + idx,
+      action: 'ALLOW',
+      sourceZoneId: `z${idx % 2}`,
+      destZoneId: `z${10 + (idx % 2)}`,
+      sourceCidr: `10.${idx % 2}.0.10/32`,
+      destCidr: `10.${10 + (idx % 2)}.0.20/32`,
+      protocol: 'tcp',
+      portRange: '5432',
+      origin: 'PROPOSED_RFC',
+      rfcIssueKey: 'SCALE-1',
+    }));
+
+    const t0 = performance.now();
+    const res = evaluateSegmentation({
+      framework: 'PCI_DSS_CDE',
+      zones,
+      baselineRules: baseline,
+      proposedRules: proposed,
+    });
+    const elapsedMs = performance.now() - t0;
+
+    expect(res.totalRulesEvaluated).toBe(200);
+    expect(res.verdict).toBe('BLOCKED');
+    expect(elapsedMs).toBeLessThan(100);
+  });
 });

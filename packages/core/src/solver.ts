@@ -2,7 +2,6 @@ import {
   cidrContains,
   cidrIntersects,
   isAnyPort,
-  matchingZonesByCidr,
   parseCidr,
   parsePortRange,
   portContains,
@@ -31,125 +30,143 @@ interface EffectiveEdge {
   effectiveDestZoneId: string;
 }
 
-function expandRuleZonePairs(rule: NetworkRule, zones: SecurityZone[]): Array<{ src: string; dst: string }> {
-  const srcCidr = parseCidr(rule.sourceCidr);
-  const dstCidr = parseCidr(rule.destCidr);
-  const srcZones = new Set<string>([rule.sourceZoneId]);
-  const dstZones = new Set<string>([rule.destZoneId]);
+interface ParsedRuleMeta {
+  rule: NetworkRule;
+  srcCidr: ReturnType<typeof parseCidr>;
+  dstCidr: ReturnType<typeof parseCidr>;
+  port: ReturnType<typeof parsePortRange>;
+  pairs: Array<{ src: string; dst: string }>;
+}
 
-  if (srcCidr && srcCidr.canonical !== '0.0.0.0/0') {
-    for (const zid of matchingZonesByCidr(srcCidr, zones)) {
-      srcZones.add(zid);
-    }
-  }
-  if (dstCidr && dstCidr.canonical !== '0.0.0.0/0') {
-    for (const zid of matchingZonesByCidr(dstCidr, zones)) {
-      dstZones.add(zid);
-    }
-  }
+function precomputeRuleMeta(rules: NetworkRule[], zones: SecurityZone[]): ParsedRuleMeta[] {
+  const parsedZones = zones.map((z) => ({
+    id: z.id,
+    cidrs: z.cidrs.map((c) => parseCidr(c)).filter((c): c is NonNullable<typeof c> => Boolean(c)),
+  }));
 
-  const pairs: Array<{ src: string; dst: string }> = [];
-  for (const s of srcZones) {
-    for (const d of dstZones) {
-      if (s !== d) pairs.push({ src: s, dst: d });
+  const matchZonesFast = (cidr: NonNullable<ReturnType<typeof parseCidr>>): string[] => {
+    const out: string[] = [];
+    for (const z of parsedZones) {
+      for (const zc of z.cidrs) {
+        if (zc.prefix === 0 && cidr.prefix > 0) continue;
+        if (cidrIntersects(zc, cidr)) {
+          out.push(z.id);
+          break;
+        }
+      }
     }
-  }
-  return pairs;
+    return out;
+  };
+
+  return rules
+    .filter((r) => r.enabled !== false)
+    .slice()
+    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id))
+    .map((rule) => {
+      const srcCidr = parseCidr(rule.sourceCidr);
+      const dstCidr = parseCidr(rule.destCidr);
+      const port = parsePortRange(rule.portRange);
+      const srcZones = new Set<string>([rule.sourceZoneId]);
+      const dstZones = new Set<string>([rule.destZoneId]);
+      if (srcCidr && srcCidr.canonical !== '0.0.0.0/0') {
+        for (const zid of matchZonesFast(srcCidr)) srcZones.add(zid);
+      }
+      if (dstCidr && dstCidr.canonical !== '0.0.0.0/0') {
+        for (const zid of matchZonesFast(dstCidr)) dstZones.add(zid);
+      }
+      const pairs: Array<{ src: string; dst: string }> = [];
+      for (const s of srcZones) {
+        for (const d of dstZones) {
+          if (s !== d) pairs.push({ src: s, dst: d });
+        }
+      }
+      return { rule, srcCidr, dstCidr, port, pairs };
+    });
 }
 
 export function detectRuleAnomalies(
   rules: NetworkRule[],
-  zones: SecurityZone[]
+  zones: SecurityZone[],
+  precomputed?: ParsedRuleMeta[]
 ): { anomalies: RuleAnomaly[]; shadowedByDenyIds: Set<string> } {
-  const activeRules = rules
-    .filter((r) => r.enabled !== false)
-    .slice()
-    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
-
+  const metas = precomputed ?? precomputeRuleMeta(rules, zones);
   const zoneById = new Map(zones.map((z) => [z.id, z]));
   const anomalies: RuleAnomaly[] = [];
   const shadowedByDenyIds = new Set<string>();
   const seenKeys = new Set<string>();
 
-  for (let i = 0; i < activeRules.length; i++) {
-    const later = activeRules[i];
-    const laterSrc = parseCidr(later.sourceCidr);
-    const laterDst = parseCidr(later.destCidr);
-    const laterPort = parsePortRange(later.portRange);
-    if (!laterSrc || !laterDst || !laterPort) continue;
+  // Group indices by (sourceZoneId, destZoneId) so precedence checks stay localized
+  const byPair = new Map<string, ParsedRuleMeta[]>();
+  for (const m of metas) {
+    if (!m.srcCidr || !m.dstCidr || !m.port) continue;
+    const pairKey = `${m.rule.sourceZoneId}::${m.rule.destZoneId}`;
+    const bucket = byPair.get(pairKey) ?? [];
 
-    for (let j = 0; j < i; j++) {
-      const earlier = activeRules[j];
-      if (earlier.sourceZoneId !== later.sourceZoneId || earlier.destZoneId !== later.destZoneId) {
-        continue;
-      }
-      const earlySrc = parseCidr(earlier.sourceCidr);
-      const earlyDst = parseCidr(earlier.destCidr);
-      const earlyPort = parsePortRange(earlier.portRange);
-      if (!earlySrc || !earlyDst || !earlyPort) continue;
-
+    for (const earlier of bucket) {
       const subsumed =
-        cidrContains(earlySrc, laterSrc) &&
-        cidrContains(earlyDst, laterDst) &&
-        protocolContains(earlier.protocol, later.protocol) &&
-        portContains(earlyPort, laterPort);
+        cidrContains(earlier.srcCidr!, m.srcCidr) &&
+        cidrContains(earlier.dstCidr!, m.dstCidr) &&
+        protocolContains(earlier.rule.protocol, m.rule.protocol) &&
+        portContains(earlier.port!, m.port);
 
       if (!subsumed) continue;
 
-      const key = `${later.id}::${earlier.id}`;
+      const key = `${m.rule.id}::${earlier.rule.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
-      if (earlier.action === 'DENY' && later.action === 'ALLOW') {
-        shadowedByDenyIds.add(later.id);
+      if (earlier.rule.action === 'DENY' && m.rule.action === 'ALLOW') {
+        shadowedByDenyIds.add(m.rule.id);
         anomalies.push({
-          id: `anom-deny-${later.id}`,
-          ruleId: later.id,
-          ruleName: later.name,
+          id: `anom-deny-${m.rule.id}`,
+          ruleId: m.rule.id,
+          ruleName: m.rule.name,
           kind: 'SHADOWED_BY_DENY',
-          coveredByRuleId: earlier.id,
-          coveredByRuleName: earlier.name,
-          reason: `Priority ${earlier.priority} DENY rule "${earlier.name}" completely shadows priority ${later.priority} ALLOW rule "${later.name}" (${later.sourceCidr} -> ${later.destCidr} ${later.protocol}/${later.portRange}).`,
+          coveredByRuleId: earlier.rule.id,
+          coveredByRuleName: earlier.rule.name,
+          reason: `Priority ${earlier.rule.priority} DENY rule "${earlier.rule.name}" completely shadows priority ${m.rule.priority} ALLOW rule "${m.rule.name}" (${m.rule.sourceCidr} -> ${m.rule.destCidr} ${m.rule.protocol}/${m.rule.portRange}).`,
           severity: 'MEDIUM',
         });
-      } else if (earlier.action === later.action) {
+      } else if (earlier.rule.action === m.rule.action) {
         const isExact =
-          earlySrc.canonical === laterSrc.canonical &&
-          earlyDst.canonical === laterDst.canonical &&
-          earlier.protocol === later.protocol &&
-          earlyPort.from === laterPort.from &&
-          earlyPort.to === laterPort.to;
+          earlier.srcCidr!.canonical === m.srcCidr.canonical &&
+          earlier.dstCidr!.canonical === m.dstCidr.canonical &&
+          earlier.rule.protocol === m.rule.protocol &&
+          earlier.port!.from === m.port.from &&
+          earlier.port!.to === m.port.to;
         anomalies.push({
-          id: `anom-dup-${later.id}`,
-          ruleId: later.id,
-          ruleName: later.name,
+          id: `anom-dup-${m.rule.id}`,
+          ruleId: m.rule.id,
+          ruleName: m.rule.name,
           kind: isExact ? 'REDUNDANT_RULE' : 'SHADOWED_BY_ALLOW',
-          coveredByRuleId: earlier.id,
-          coveredByRuleName: earlier.name,
+          coveredByRuleId: earlier.rule.id,
+          coveredByRuleName: earlier.rule.name,
           reason: isExact
-            ? `Rule "${later.name}" duplicates higher-priority rule "${earlier.name}" (priority ${earlier.priority}).`
-            : `Rule "${later.name}" (${later.sourceCidr}:${later.portRange}) is already subsumed by broader priority ${earlier.priority} rule "${earlier.name}" (${earlier.sourceCidr}:${earlier.portRange}).`,
+            ? `Rule "${m.rule.name}" duplicates higher-priority rule "${earlier.rule.name}" (priority ${earlier.rule.priority}).`
+            : `Rule "${m.rule.name}" (${m.rule.sourceCidr}:${m.rule.portRange}) is already subsumed by broader priority ${earlier.rule.priority} rule "${earlier.rule.name}" (${earlier.rule.sourceCidr}:${earlier.rule.portRange}).`,
           severity: 'LOW',
         });
       }
       break;
     }
 
-    // Warn on wide CIDRs even when not targeting restricted zones
-    const dstZone = zoneById.get(later.destZoneId);
+    bucket.push(m);
+    byPair.set(pairKey, bucket);
+
+    const dstZone = zoneById.get(m.rule.destZoneId);
     if (
-      later.action === 'ALLOW' &&
-      laterSrc.prefix <= 16 &&
+      m.rule.action === 'ALLOW' &&
+      m.srcCidr.prefix <= 16 &&
       dstZone &&
       dstZone.tier !== 'EXTERNAL' &&
-      later.origin !== 'BASELINE'
+      m.rule.origin !== 'BASELINE'
     ) {
       anomalies.push({
-        id: `anom-broad-${later.id}`,
-        ruleId: later.id,
-        ruleName: later.name,
+        id: `anom-broad-${m.rule.id}`,
+        ruleId: m.rule.id,
+        ruleName: m.rule.name,
         kind: 'BROAD_CIDR_WARNING',
-        reason: `Proposed rule "${later.name}" opens a /${laterSrc.prefix} source block (${laterSrc.hostCount.toLocaleString('en-US')} IP addresses) into ${dstZone.name}.`,
+        reason: `Proposed rule "${m.rule.name}" opens a /${m.srcCidr.prefix} source block (${m.srcCidr.hostCount.toLocaleString('en-US')} IP addresses) into ${dstZone.name}.`,
         severity: 'MEDIUM',
       });
     }
@@ -159,46 +176,38 @@ export function detectRuleAnomalies(
 }
 
 function buildEffectiveEdges(
-  rules: NetworkRule[],
-  zones: SecurityZone[],
+  metas: ParsedRuleMeta[],
   shadowedByDenyIds: Set<string>
 ): EffectiveEdge[] {
-  const active = rules
-    .filter((r) => r.enabled !== false)
-    .slice()
-    .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id));
+  const denyByPair = new Map<string, ParsedRuleMeta[]>();
+  for (const m of metas) {
+    if (m.rule.action !== 'DENY' || !m.srcCidr || !m.dstCidr || !m.port) continue;
+    for (const pair of m.pairs) {
+      const k = `${pair.src}::${pair.dst}`;
+      const list = denyByPair.get(k) ?? [];
+      list.push(m);
+      denyByPair.set(k, list);
+    }
+  }
 
-  // Collect explicit DENY rules per (src, dst) pair to verify first-match blocking even across CIDR-expanded edges
-  const denyRules = active.filter((r) => r.action === 'DENY');
   const edges: EffectiveEdge[] = [];
+  for (const m of metas) {
+    if (m.rule.action !== 'ALLOW') continue;
+    if (shadowedByDenyIds.has(m.rule.id)) continue;
+    // Skip malformed CIDRs/ports from forwarding edges (they fail closed via UnknownReference)
+    if (!m.srcCidr || !m.dstCidr || !m.port) continue;
 
-  for (const rule of active) {
-    if (rule.action !== 'ALLOW') continue;
-    if (shadowedByDenyIds.has(rule.id)) continue;
-
-    const rSrc = parseCidr(rule.sourceCidr);
-    const rDst = parseCidr(rule.destCidr);
-    const rPort = parsePortRange(rule.portRange);
-
-    const pairs = expandRuleZonePairs(rule, zones);
-    for (const pair of pairs) {
+    for (const pair of m.pairs) {
+      const denies = denyByPair.get(`${pair.src}::${pair.dst}`);
       let blockedByEarlierDeny = false;
-      if (rSrc && rDst && rPort) {
-        for (const deny of denyRules) {
-          if (deny.priority >= rule.priority) continue;
-          const denyPairs = expandRuleZonePairs(deny, zones);
-          if (!denyPairs.some((dp) => dp.src === pair.src && dp.dst === pair.dst)) continue;
-          const dSrc = parseCidr(deny.sourceCidr);
-          const dDst = parseCidr(deny.destCidr);
-          const dPort = parsePortRange(deny.portRange);
+      if (denies) {
+        for (const deny of denies) {
+          if (deny.rule.priority >= m.rule.priority) continue;
           if (
-            dSrc &&
-            dDst &&
-            dPort &&
-            cidrContains(dSrc, rSrc) &&
-            cidrContains(dDst, rDst) &&
-            protocolContains(deny.protocol, rule.protocol) &&
-            portContains(dPort, rPort)
+            cidrContains(deny.srcCidr!, m.srcCidr) &&
+            cidrContains(deny.dstCidr!, m.dstCidr) &&
+            protocolContains(deny.rule.protocol, m.rule.protocol) &&
+            portContains(deny.port!, m.port)
           ) {
             blockedByEarlierDeny = true;
             break;
@@ -207,7 +216,7 @@ function buildEffectiveEdges(
       }
       if (!blockedByEarlierDeny) {
         edges.push({
-          rule,
+          rule: m.rule,
           effectiveSourceZoneId: pair.src,
           effectiveDestZoneId: pair.dst,
         });
@@ -245,8 +254,9 @@ function findShortestReachablePaths(
   }> = [];
 
   for (const startZone of zones) {
-    // BFS finding shortest path(s) to each reachable destination zone, preferring paths that expose new/compositional risks
-    const bestByDest = new Map<string, ReachabilityHop[]>();
+    // Track shortest path per (destId, finalPortRange, hasProposed, hasConcurrent) so a safe
+    // port-443 path never hides a forbidden port-5432 or cross-RFC compositional breach path.
+    const bestByVariant = new Map<string, ReachabilityHop[]>();
     const queue: Array<{ zoneId: string; hops: ReachabilityHop[]; visited: Set<string> }> = [
       { zoneId: startZone.id, hops: [], visited: new Set([startZone.id]) },
     ];
@@ -271,7 +281,6 @@ function findShortestReachablePaths(
             nextSrcCidr.canonical !== '0.0.0.0/0' &&
             !cidrIntersects(prevDstCidr, nextSrcCidr)
           ) {
-            // Destination host/subnet reached in hop k does not intersect hop k+1 source CIDR
             continue;
           }
         }
@@ -292,18 +301,21 @@ function findShortestReachablePaths(
 
         const nextHops = [...current.hops, hop];
         const destId = edge.effectiveDestZoneId;
+        const hasProp = nextHops.some((h) => h.origin === 'PROPOSED_RFC') ? '1' : '0';
+        const hasConc = nextHops.some((h) => h.origin === 'CONCURRENT_RFC') ? '1' : '0';
+        const variantKey = `${destId}|${hop.protocol}/${hop.portRange}|${hasProp}|${hasConc}`;
 
-        if (!bestByDest.has(destId)) {
-          bestByDest.set(destId, nextHops);
+        if (!bestByVariant.has(variantKey)) {
+          bestByVariant.set(variantKey, nextHops);
+          const nextVisited = new Set(current.visited);
+          nextVisited.add(destId);
+          queue.push({ zoneId: destId, hops: nextHops, visited: nextVisited });
         }
-
-        const nextVisited = new Set(current.visited);
-        nextVisited.add(destId);
-        queue.push({ zoneId: destId, hops: nextHops, visited: nextVisited });
       }
     }
 
-    for (const [toZoneId, hops] of bestByDest.entries()) {
+    for (const [variantKey, hops] of bestByVariant.entries()) {
+      const toZoneId = variantKey.split('|')[0];
       results.push({
         fromZoneId: startZone.id,
         toZoneId,
@@ -379,25 +391,65 @@ export function evaluateSegmentation(input: EvaluateSegmentationInput): Evaluati
   const allRules: NetworkRule[] = [...baselineRules, ...proposedRules, ...concurrentRules];
   const policies = getPoliciesForFramework(framework);
 
-  const { anomalies, shadowedByDenyIds } = detectRuleAnomalies(allRules, zones);
-  const edges = buildEffectiveEdges(allRules, zones, shadowedByDenyIds);
+  // Fail-closed validation of active rules: malformed CIDR or port must never silently look safe
+  const runtimeUnknowns: UnknownReference[] = [...unknownReferences];
+  for (const r of proposedRules) {
+    if (r.enabled === false) continue;
+    if (!parseCidr(r.sourceCidr)) {
+      runtimeUnknowns.push({
+        id: `unk-bad-src-${r.id}`,
+        ruleId: r.id,
+        rfcIssueKey: r.rfcIssueKey,
+        token: r.sourceCidr || '(empty source CIDR)',
+        reason: `Malformed IPv4 source CIDR "${r.sourceCidr}" on rule "${r.name}"; fail-closed until corrected.`,
+        severity: 'HIGH',
+      });
+    }
+    if (!parseCidr(r.destCidr)) {
+      runtimeUnknowns.push({
+        id: `unk-bad-dst-${r.id}`,
+        ruleId: r.id,
+        rfcIssueKey: r.rfcIssueKey,
+        token: r.destCidr || '(empty dest CIDR)',
+        reason: `Malformed IPv4 destination CIDR "${r.destCidr}" on rule "${r.name}"; fail-closed until corrected.`,
+        severity: 'HIGH',
+      });
+    }
+    if (!parsePortRange(r.portRange)) {
+      runtimeUnknowns.push({
+        id: `unk-bad-port-${r.id}`,
+        ruleId: r.id,
+        rfcIssueKey: r.rfcIssueKey,
+        token: r.portRange || '(empty port)',
+        reason: `Malformed port range "${r.portRange}" on rule "${r.name}"; fail-closed until corrected.`,
+        severity: 'HIGH',
+      });
+    }
+  }
+
+  const allMetas = precomputeRuleMeta(allRules, zones);
+  const { anomalies, shadowedByDenyIds } = detectRuleAnomalies(allRules, zones, allMetas);
+  const edges = buildEffectiveEdges(allMetas, shadowedByDenyIds);
   const reachablePairs = findShortestReachablePaths(zones, edges, 5);
 
-  // Pre-compute baseline+proposed ONLY reachability so we can mathematically prove cross-RFC composition!
-  const singleRfcRules = [...baselineRules, ...proposedRules];
-  const singleAnom = detectRuleAnomalies(singleRfcRules, zones);
-  const singleEdges = buildEffectiveEdges(singleRfcRules, zones, singleAnom.shadowedByDenyIds);
-  const singleReachable = new Set(
-    findShortestReachablePaths(zones, singleEdges, 5).map((p) => `${p.fromZoneId}->${p.toZoneId}`)
-  );
+  // Only run counterfactual single-RFC vs concurrent-only passes when concurrent RFCs are present
+  let singleReachable = new Set<string>();
+  let concReachable = new Set<string>();
+  if (concurrentRules.some((r) => r.enabled !== false)) {
+    const singleMetas = allMetas.filter((m) => m.rule.origin !== 'CONCURRENT_RFC');
+    const singleAnom = detectRuleAnomalies([], zones, singleMetas);
+    const singleEdges = buildEffectiveEdges(singleMetas, singleAnom.shadowedByDenyIds);
+    singleReachable = new Set(
+      findShortestReachablePaths(zones, singleEdges, 5).map((p) => `${p.fromZoneId}->${p.toZoneId}`)
+    );
 
-  // Pre-compute baseline+concurrent ONLY reachability too
-  const concurrentOnlyRules = [...baselineRules, ...concurrentRules];
-  const concAnom = detectRuleAnomalies(concurrentOnlyRules, zones);
-  const concEdges = buildEffectiveEdges(concurrentOnlyRules, zones, concAnom.shadowedByDenyIds);
-  const concReachable = new Set(
-    findShortestReachablePaths(zones, concEdges, 5).map((p) => `${p.fromZoneId}->${p.toZoneId}`)
-  );
+    const concMetas = allMetas.filter((m) => m.rule.origin !== 'PROPOSED_RFC');
+    const concAnom = detectRuleAnomalies([], zones, concMetas);
+    const concEdges = buildEffectiveEdges(concMetas, concAnom.shadowedByDenyIds);
+    concReachable = new Set(
+      findShortestReachablePaths(zones, concEdges, 5).map((p) => `${p.fromZoneId}->${p.toZoneId}`)
+    );
+  }
 
   const findings: SegmentationFinding[] = [];
   const emittedFindingKeys = new Set<string>();
@@ -613,7 +665,7 @@ export function evaluateSegmentation(input: EvaluateSegmentationInput): Evaluati
         k: r.rfcIssueKey ?? '',
       }))
       .sort((a, b) => a.priority - b.priority || a.id.localeCompare(b.id)),
-    unknowns: unknownReferences.map((u) => u.token).sort(),
+    unknowns: runtimeUnknowns.map((u) => u.token).sort(),
     findingIds: findings.map((f) => f.id).sort(),
   });
   const proofDigestSha256 = sha256Hex(canonicalPayload);
@@ -634,7 +686,7 @@ export function evaluateSegmentation(input: EvaluateSegmentationInput): Evaluati
   let verdict: EvaluationVerdict;
   if (unwaivedFindings.length > 0) {
     verdict = 'BLOCKED';
-  } else if (unknownReferences.length > 0) {
+  } else if (runtimeUnknowns.length > 0) {
     verdict = 'MANUAL_REVIEW';
   } else if (findings.length > 0 && validWaivedFindingIds.size > 0) {
     verdict = 'WAIVED';
@@ -651,7 +703,7 @@ export function evaluateSegmentation(input: EvaluateSegmentationInput): Evaluati
     concurrentRuleCount: concurrentRules.filter((r) => r.enabled !== false).length,
     findings,
     anomalies,
-    unknownReferences,
+    unknownReferences: runtimeUnknowns,
     reachablePairs,
     proofDigestSha256,
     evaluatedAt,

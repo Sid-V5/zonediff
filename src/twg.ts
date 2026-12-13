@@ -114,7 +114,7 @@ export async function fetchTeamworkGraphContext(params: {
 
   if (spaceAri) {
     queriesExecuted.push('zonediff_spaceWorkItems');
-    const itemsRes = await runCuratedQuery<{
+    interface SpaceWorkItemsPage {
       jiraSpaceWorkItems?: {
         edges?: Array<{
           node?: {
@@ -125,44 +125,59 @@ export async function fetchTeamworkGraphContext(params: {
             assignee?: { displayName?: string } | null;
           };
         }>;
+        pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
       };
-    }>(
-      'zonediff_spaceWorkItems',
-      `query zonediff_spaceWorkItems($spaceAri: ID!) {
-        jiraSpaceWorkItems(spaceAri: $spaceAri, first: 25) {
-          edges {
-            node {
-              id
-              key
-              title
-              status
-              assignee {
-                displayName
+    }
+    let cursor: string | null = null;
+    for (let page = 0; page < 3; page++) {
+      const itemsRes: { ok: boolean; data?: SpaceWorkItemsPage; error?: string } =
+        await runCuratedQuery<SpaceWorkItemsPage>(
+          'zonediff_spaceWorkItems',
+          `query zonediff_spaceWorkItems($spaceAri: ID!, $after: String) {
+          jiraSpaceWorkItems(spaceAri: $spaceAri, first: 25, after: $after) {
+            edges {
+              node {
+                id
+                key
+                title
+                status
+                assignee {
+                  displayName
+                }
               }
             }
+            pageInfo {
+              hasNextPage
+              endCursor
+            }
           }
-          pageInfo {
-            hasNextPage
-          }
-        }
-      }`,
-      { spaceAri }
-    );
+        }`,
+          { spaceAri, after: cursor }
+        );
 
-    if (itemsRes.ok && itemsRes.data?.jiraSpaceWorkItems?.edges) {
-      twgSucceeded = true;
-      spaceWorkItems = itemsRes.data.jiraSpaceWorkItems.edges
-        .map((e) => e.node)
-        .filter((n): n is NonNullable<typeof n> => Boolean(n && n.key))
-        .map((n) => ({
-          id: n.id ?? n.key!,
-          key: n.key!,
-          title: n.title ?? n.key!,
-          status: n.status ?? 'Open',
-          assignee: n.assignee?.displayName ?? 'Unassigned',
-        }));
-    } else if (itemsRes.error) {
-      diagnostics.push(itemsRes.error);
+      if (itemsRes.ok && itemsRes.data?.jiraSpaceWorkItems?.edges) {
+        twgSucceeded = true;
+        const pageNodes = itemsRes.data.jiraSpaceWorkItems.edges
+          .map((e) => e.node)
+          .filter((n): n is NonNullable<typeof n> => Boolean(n && n.key))
+          .map((n) => ({
+            id: n.id ?? n.key!,
+            key: n.key!,
+            title: n.title ?? n.key!,
+            status: n.status ?? 'Open',
+            assignee: n.assignee?.displayName ?? 'Unassigned',
+          }));
+        spaceWorkItems.push(...pageNodes);
+        const nextPageInfo = itemsRes.data.jiraSpaceWorkItems.pageInfo;
+        if (nextPageInfo?.hasNextPage && nextPageInfo.endCursor) {
+          cursor = nextPageInfo.endCursor;
+        } else {
+          break;
+        }
+      } else {
+        if (itemsRes.error) diagnostics.push(itemsRes.error);
+        break;
+      }
     }
 
     queriesExecuted.push('zonediff_spaceTeams');

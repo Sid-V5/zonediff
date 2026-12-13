@@ -552,6 +552,12 @@ a:focus-visible {
   width: 78px;
 }
 
+.inline-input.invalid {
+  border-color: var(--danger);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 /* Metrics strip (Project Page) */
 .metrics-strip {
   display: grid;

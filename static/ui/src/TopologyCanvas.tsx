@@ -72,6 +72,7 @@ interface VisualEdge {
   rule: NetworkRule;
   isBreach: boolean;
   isSelectedBreach: boolean;
+  findingId?: string;
   isShadowed: boolean;
   isConcurrent: boolean;
   label: string;
@@ -82,6 +83,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
   rules,
   evaluation,
   selectedFindingId,
+  onSelectFinding,
 }) => {
   const [zoom, setZoom] = useState(1);
   const [hoveredEdge, setHoveredEdge] = useState<VisualEdge | null>(null);
@@ -192,6 +194,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
           rule: ruleObj,
           isBreach: true,
           isSelectedBreach: selectedBreachPairs.has(key),
+          findingId: f.id,
           isShadowed: false,
           isConcurrent: h.origin === 'CONCURRENT_RFC',
           label: `${h.rfcIssueKey ? `${h.rfcIssueKey} ` : ''}:${h.portRange}`,
@@ -430,6 +433,11 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                   style={{ cursor: 'pointer', opacity: isDimmed ? 0.25 : 1 }}
                   onMouseEnter={() => setHoveredEdge(e)}
                   onMouseLeave={() => setHoveredEdge(null)}
+                  onClick={() => {
+                    if (e.findingId && onSelectFinding) {
+                      onSelectFinding(e.findingId);
+                    }
+                  }}
                 >
                   <path d={d} fill="none" stroke="transparent" strokeWidth={14} />
                   {e.isBreach && (
