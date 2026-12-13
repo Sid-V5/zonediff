@@ -7,6 +7,7 @@ import {
   getActiveTwgConnection,
   listAllRfcs,
   saveTwgConnection,
+  upsertRfcRecord,
   type TwgConnectionState,
 } from './store';
 
@@ -32,6 +33,9 @@ export interface TwgExternalLinkNode {
 
 export interface TwgOrgContext {
   source: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
+  workItemsSource: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
+  teamsSource: 'TEAMWORK_GRAPH' | 'UNAVAILABLE';
+  linksSource: 'TEAMWORK_GRAPH' | 'UNAVAILABLE';
   spaceAri: string;
   workItemAri?: string;
   queriesExecuted: string[];
@@ -50,6 +54,8 @@ export interface TwgSyncSummary {
   objectsSynced: number;
   acceptedCount?: number;
   rejectedCount?: number;
+  acceptedObjectIds?: string[];
+  rejectedObjectIds?: string[];
   message: string;
 }
 
@@ -144,6 +150,9 @@ export async function fetchTeamworkGraphContext(params: {
   let linkedPullRequests: TwgExternalLinkNode[] = [];
   let linkedDeployments: TwgExternalLinkNode[] = [];
   let twgSucceeded = false;
+  let twgWorkItemsOk = false;
+  let twgTeamsOk = false;
+  let twgLinksOk = false;
 
   if (spaceAri) {
     queriesExecuted.push('zonediff_spaceWorkItems');
@@ -190,6 +199,7 @@ export async function fetchTeamworkGraphContext(params: {
 
       if (itemsRes.ok && itemsRes.data?.jiraSpaceWorkItems?.edges) {
         twgSucceeded = true;
+        twgWorkItemsOk = true;
         const pageNodes = itemsRes.data.jiraSpaceWorkItems.edges
           .map((e) => e.node)
           .filter((n): n is NonNullable<typeof n> => Boolean(n && n.key))
@@ -244,6 +254,7 @@ export async function fetchTeamworkGraphContext(params: {
 
     if (teamsRes.ok && teamsRes.data?.atlassianTeamsBySpace?.edges) {
       twgSucceeded = true;
+      twgTeamsOk = true;
       spaceTeams = teamsRes.data.atlassianTeamsBySpace.edges
         .map((e) => e.node)
         .filter((n): n is NonNullable<typeof n> => Boolean(n))
@@ -292,6 +303,7 @@ export async function fetchTeamworkGraphContext(params: {
     );
     if (prRes.ok && prRes.data?.jiraWorkItemLinkedExternalPullRequests?.edges) {
       twgSucceeded = true;
+      twgLinksOk = true;
       linkedPullRequests = prRes.data.jiraWorkItemLinkedExternalPullRequests.edges
         .map((e) => e.node)
         .filter((n): n is NonNullable<typeof n> => Boolean(n))
@@ -338,6 +350,7 @@ export async function fetchTeamworkGraphContext(params: {
     );
     if (depRes.ok && depRes.data?.jiraWorkItemLinkedExternalDeployments?.edges) {
       twgSucceeded = true;
+      twgLinksOk = true;
       linkedDeployments = depRes.data.jiraWorkItemLinkedExternalDeployments.edges
         .map((e) => e.node)
         .filter((n): n is NonNullable<typeof n> => Boolean(n))
@@ -353,8 +366,12 @@ export async function fetchTeamworkGraphContext(params: {
   }
 
   // Automatic Jira REST v3 fallback when Teamwork Graph returns empty or unavailable on a fresh site
+  let usedRestFallbackForWorkItems = false;
   if (spaceWorkItems.length === 0) {
     const restItems = await listProjectIssuesViaRest(params.projectKey);
+    if (restItems.length > 0 || !twgWorkItemsOk) {
+      usedRestFallbackForWorkItems = true;
+    }
     spaceWorkItems = restItems.map((i) => ({
       id: i.id,
       key: i.key,
@@ -371,6 +388,9 @@ export async function fetchTeamworkGraphContext(params: {
 
   return {
     source: twgSucceeded ? 'TEAMWORK_GRAPH' : 'JIRA_REST_FALLBACK',
+    workItemsSource: usedRestFallbackForWorkItems ? 'JIRA_REST_FALLBACK' : 'TEAMWORK_GRAPH',
+    teamsSource: twgTeamsOk ? 'TEAMWORK_GRAPH' : 'UNAVAILABLE',
+    linksSource: twgLinksOk ? 'TEAMWORK_GRAPH' : 'UNAVAILABLE',
     spaceAri,
     workItemAri,
     queriesExecuted,
@@ -541,8 +561,27 @@ export async function syncRfcsToTeamworkGraphConnector(
         operationType: twgTypes.OperationType.NORMAL,
         objects,
       });
-      const accepted = res.results?.accepted?.length ?? (res.success ? objects.length : 0);
-      const rejected = res.results?.rejected?.length ?? 0;
+      const rawAccepted = res.results?.accepted ?? [];
+      const rawRejected = res.results?.rejected ?? [];
+      const extractId = (entry: unknown): string | undefined => {
+        const e = entry as { entityId?: { id?: string }; id?: string } | null | undefined;
+        return e?.entityId?.id ?? e?.id;
+      };
+      const rejectedObjectIds = rawRejected
+        .map(extractId)
+        .filter((id): id is string => Boolean(id));
+      const parsedAcceptedIds = rawAccepted
+        .map(extractId)
+        .filter((id): id is string => Boolean(id));
+      const acceptedObjectIds =
+        parsedAcceptedIds.length > 0
+          ? parsedAcceptedIds
+          : res.success && rawRejected.length === 0
+            ? objects.map((o) => o.id)
+            : [];
+
+      const accepted = rawAccepted.length > 0 ? rawAccepted.length : res.success ? objects.length : 0;
+      const rejected = rawRejected.length;
 
       if (!res.success || (rejected > 0 && accepted === 0)) {
         lastErrorMsg = res.error ?? `Rejected ${rejected} object(s) during Teamwork Graph ingestion`;
@@ -559,12 +598,14 @@ export async function syncRfcsToTeamworkGraphConnector(
           objectsSynced: conn.objectsSynced,
           acceptedCount: accepted,
           rejectedCount: rejected,
+          acceptedObjectIds,
+          rejectedObjectIds,
           message: `Teamwork Graph sync returned error: ${lastErrorMsg}`,
         };
       }
 
       if (rejected > 0) {
-        console.warn('Teamwork Graph partial rejection:', JSON.stringify(res.results?.rejected ?? []));
+        console.warn('Teamwork Graph partial rejection:', JSON.stringify(rawRejected));
       }
 
       const updatedConn: TwgConnectionState = {
@@ -583,6 +624,8 @@ export async function syncRfcsToTeamworkGraphConnector(
         objectsSynced: accepted,
         acceptedCount: accepted,
         rejectedCount: rejected,
+        acceptedObjectIds,
+        rejectedObjectIds,
         message:
           rejected === 0
             ? `Synced ${accepted} ZoneDiff topology & proof document(s) to Teamwork Graph (0 rejected). Rovo Search updates within a few seconds.`
@@ -616,8 +659,44 @@ export async function syncRfcsToTeamworkGraphConnector(
     objectsSynced: conn.objectsSynced,
     acceptedCount: 0,
     rejectedCount: 0,
+    acceptedObjectIds: [],
+    rejectedObjectIds: [],
     message: `Teamwork Graph ingestion failed: ${lastErrorMsg}`,
   };
+}
+
+export async function applyTwgSyncTimestamps(
+  syncPayloads: Array<{
+    rfc: RfcRecord;
+    evaluation: EvaluationResult;
+    concurrentRfcKeys: string[];
+  }>,
+  syncRes: TwgSyncSummary
+): Promise<void> {
+  if (syncRes.connectionStatus !== 'CONNECTED') return;
+  const acceptedIds = new Set(syncRes.acceptedObjectIds ?? []);
+  const rejectedIds = new Set(syncRes.rejectedObjectIds ?? []);
+
+  for (const item of syncPayloads) {
+    const proofObjId = `zonediff-rfc-${item.rfc.issueKey}`;
+    if (acceptedIds.has(proofObjId)) {
+      item.rfc.twgSyncedAt = syncRes.lastSyncAt;
+      item.rfc.twgObjectId = proofObjId;
+      await upsertRfcRecord(item.rfc, {
+        findingCount: item.evaluation.findings.length,
+        unknownCount: item.evaluation.unknownReferences.length,
+        topReason: item.evaluation.findings[0]?.title ?? '',
+      });
+    } else if (rejectedIds.has(proofObjId) || (!syncRes.ok && item.rfc.twgSyncedAt)) {
+      item.rfc.twgSyncedAt = undefined;
+      item.rfc.twgObjectId = undefined;
+      await upsertRfcRecord(item.rfc, {
+        findingCount: item.evaluation.findings.length,
+        unknownCount: item.evaluation.unknownReferences.length,
+        topReason: item.evaluation.findings[0]?.title ?? '',
+      });
+    }
+  }
 }
 
 export async function handleConnectorLifecycleEvent(event: {

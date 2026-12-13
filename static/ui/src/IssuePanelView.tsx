@@ -939,6 +939,10 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                     Teamwork Graph Connector (<code className="mono">graph:connector</code>)
                   </strong>
                   <div className="panel-subtitle">{state.twgSync.message}</div>
+                  <div className="panel-subtitle">
+                    Mirrors workspace-visible IT zone CIDRs, verdicts, and SHA-256 digests only (zero issue descriptions
+                    or personal data).
+                  </div>
                 </div>
                 <button
                   type="button"
@@ -955,7 +959,10 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                   <strong>
                     Consumption API (<code className="mono">requestTeamworkGraph</code>):{' '}
                   </strong>
-                  <span className="mono">{state.twgContext.source}</span> | Queries:{' '}
+                  <span className="mono">{state.twgContext.source}</span> | Work items:{' '}
+                  <span className="mono">{state.twgContext.workItemsSource ?? state.twgContext.source}</span> | Teams:{' '}
+                  <span className="mono">{state.twgContext.teamsSource ?? state.twgContext.source}</span> | Links:{' '}
+                  <span className="mono">{state.twgContext.linksSource ?? state.twgContext.source}</span> | Queries:{' '}
                   <span className="mono">{state.twgContext.queriesExecuted.join(', ')}</span>
                 </div>
               </div>
@@ -1065,12 +1072,18 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                 <div className="stack-sm">
                   <strong>Recorded CAB Waivers</strong>
                   {state.rfc.waivers.map((w) => {
-                    const active = w.proofDigestAtWaiver === liveEvaluation.proofDigestSha256;
+                    const expired = Number.isFinite(Date.parse(w.expiresAt)) && Date.parse(w.expiresAt) <= Date.now();
+                    const active = !expired && w.proofDigestAtWaiver === liveEvaluation.proofDigestSha256;
+                    const statusLabel = expired
+                      ? 'EXPIRED'
+                      : active
+                        ? 'ACTIVE'
+                        : 'SUPERSEDED BY RULE EDIT';
                     return (
                       <div key={w.id} className={`banner ${active ? 'banner-ok' : 'banner-warn'}`}>
                         <div>
                           <strong className="mono">{w.findingId}</strong> approved by {w.approverName} (expires{' '}
-                          {w.expiresAt.slice(0, 10)}) | <strong>{active ? 'ACTIVE' : 'SUPERSEDED BY RULE EDIT'}</strong>
+                          {w.expiresAt.slice(0, 10)}) | <strong>{statusLabel}</strong>
                           <div style={{ fontSize: 12 }}>{w.rationale}</div>
                         </div>
                       </div>

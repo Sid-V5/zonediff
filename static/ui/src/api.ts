@@ -39,6 +39,9 @@ export interface IssueMeta {
 
 export interface TwgContextPayload {
   source: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
+  workItemsSource?: 'TEAMWORK_GRAPH' | 'JIRA_REST_FALLBACK';
+  teamsSource?: 'TEAMWORK_GRAPH' | 'UNAVAILABLE';
+  linksSource?: 'TEAMWORK_GRAPH' | 'UNAVAILABLE';
   spaceAri: string;
   workItemAri?: string;
   queriesExecuted: string[];
@@ -234,6 +237,9 @@ export async function apiGetIssueState(isForge: boolean, issueKey?: string): Pro
   const rfc = list.find((r) => r.issueKey === key);
   const twgContext: TwgContextPayload = {
     source: 'TEAMWORK_GRAPH',
+    workItemsSource: 'TEAMWORK_GRAPH',
+    teamsSource: 'TEAMWORK_GRAPH',
+    linksSource: 'TEAMWORK_GRAPH',
     spaceAri: 'ari:cloud:jira:preview-cloud:project/10001',
     workItemAri: `ari:cloud:jira:preview-cloud:issue/${key}`,
     queriesExecuted: [
@@ -423,6 +429,9 @@ export async function apiGetProjectState(isForge: boolean, projectKey?: string):
     frameworks: Object.values(FRAMEWORK_PACKS),
     twgContext: {
       source: 'TEAMWORK_GRAPH',
+      workItemsSource: 'TEAMWORK_GRAPH',
+      teamsSource: 'TEAMWORK_GRAPH',
+      linksSource: 'UNAVAILABLE',
       spaceAri: 'ari:cloud:jira:preview-cloud:project/10001',
       queriesExecuted: ['zonediff_spaceWorkItems', 'zonediff_spaceTeams'],
       spaceWorkItems: list.map((r) => ({ id: r.issueKey, key: r.issueKey, title: r.title, status: 'CAB Review', assignee: r.ownerTeam })),

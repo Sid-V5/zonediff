@@ -45,8 +45,9 @@ npm install
 npm --prefix static/ui install
 npm test
 npm run build
-forge lint
+forge lint -e production
 forge deploy --environment production
+forge install --product jira --site <your-site>.atlassian.net --environment production
 ```
 
 See [docs/WALKTHROUGH.md](docs/WALKTHROUGH.md) for workspace setup, Teamwork Graph connector activation, and workflow gate configuration.

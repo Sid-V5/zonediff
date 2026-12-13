@@ -54,7 +54,12 @@ vi.mock('@forge/teamwork-graph', () => ({
 
 import * as jira from '../src/jira';
 import * as store from '../src/store';
-import { fetchTeamworkGraphContext, handleConnectorLifecycleEvent, syncRfcsToTeamworkGraphConnector } from '../src/twg';
+import {
+  applyTwgSyncTimestamps,
+  fetchTeamworkGraphContext,
+  handleConnectorLifecycleEvent,
+  syncRfcsToTeamworkGraphConnector,
+} from '../src/twg';
 import { runCabWorkflowValidator } from '../src/validator';
 
 function makeRfc(issueKey: string, proposedRules: RfcRecord['proposedRules'], waivers: RfcRecord['waivers'] = [], unknowns: RfcRecord['unknownReferences'] = []): RfcRecord {
@@ -479,5 +484,122 @@ describe('Forge backend: workflow validator and Teamwork Graph integration', () 
     const failedRes = await syncRfcsToTeamworkGraphConnector([{ rfc, evaluation, concurrentRfcKeys: [] }]);
     expect(failedRes.ok).toBe(false);
     expect(failedRes.message).toContain('Teamwork Graph ingestion failed');
+  });
+
+  it('fails closed in workflow validator when Forge SQL is unreachable, even with no cache or cached VERIFIED_SAFE', async () => {
+    const sqlDown = new Error('Forge SQL unreachable');
+
+    // Case 1: SQL fails and KVS has no entry
+    vi.spyOn(store, 'getRfcRecord').mockRejectedValueOnce(sqlDown);
+    vi.spyOn(store, 'getGateCacheEntry').mockResolvedValueOnce(null);
+    const resNoCache = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
+    expect(resNoCache.result).toBe(false);
+    expect(resNoCache.errorMessage).toContain('Forge SQL is temporarily unreachable');
+
+    // Case 2: SQL fails and KVS holds a potentially stale VERIFIED_SAFE entry
+    vi.spyOn(store, 'getRfcRecord').mockRejectedValueOnce(sqlDown);
+    vi.spyOn(store, 'getGateCacheEntry').mockResolvedValueOnce({
+      issueKey: 'CAB-14',
+      projectKey: 'CAB',
+      verdict: 'VERIFIED_SAFE',
+      findingCount: 0,
+      unknownCount: 0,
+      topReason: '',
+      proofDigest: 'abc',
+      updatedAt: '2026-12-13T10:00:00.000Z',
+    });
+    const resStaleSafe = await runCabWorkflowValidator({ issue: { key: 'CAB-14' } });
+    expect(resStaleSafe.result).toBe(false);
+    expect(resStaleSafe.errorMessage).toContain('re-verify');
+  });
+
+  it('does not mark an RFC Indexed when zone documents succeed but the RFC proof object is rejected', async () => {
+    vi.spyOn(store, 'saveTwgConnection').mockResolvedValue(undefined);
+    vi.spyOn(store, 'getActiveTwgConnection').mockResolvedValue({
+      connectionId: 'conn-twg-partial',
+      status: 'CONNECTED',
+      lastEvent: 'CREATED',
+      objectsSynced: 0,
+      updatedAt: '2026-12-13T10:00:00.000Z',
+    });
+    mockRequestJira.mockResolvedValue({
+      ok: true,
+      json: async () => ({ baseUrl: 'https://example-tenant.atlassian.net' }),
+    });
+    mockSetObjects.mockResolvedValueOnce({
+      success: true,
+      results: {
+        accepted: [
+          { entityType: 'atlassian:document', entityId: { id: 'zonediff-zone-CAB-partner-dmz' } },
+          { entityType: 'atlassian:document', entityId: { id: 'zonediff-zone-CAB-bastion-jump' } },
+        ],
+        rejected: [
+          { entityType: 'atlassian:document', entityId: { id: 'zonediff-rfc-CAB-14' }, error: 'Schema check' },
+        ],
+      },
+    });
+
+    const scenario = DEMO_SCENARIOS[0];
+    const rfc = makeRfc('CAB-14', scenario.rfcs[1].proposedRules);
+    rfc.twgSyncedAt = '2026-12-13T09:00:00.000Z';
+    const evaluation = evaluateSegmentation({
+      framework: 'HIPAA_CLINICAL',
+      zones: rfc.zones,
+      baselineRules: rfc.baselineRules,
+      proposedRules: rfc.proposedRules,
+    });
+
+    const upsertSpy = vi.spyOn(store, 'upsertRfcRecord').mockResolvedValue(undefined);
+    const payloads = [{ rfc, evaluation, concurrentRfcKeys: [] }];
+    const syncRes = await syncRfcsToTeamworkGraphConnector(payloads);
+    expect(syncRes.ok).toBe(false);
+    expect(syncRes.rejectedObjectIds).toContain('zonediff-rfc-CAB-14');
+
+    await applyTwgSyncTimestamps(payloads, syncRes);
+    expect(rfc.twgSyncedAt).toBeUndefined();
+    expect(rfc.twgObjectId).toBeUndefined();
+    expect(upsertSpy).toHaveBeenCalled();
+  });
+
+  it('reports per-dataset provenance accurately when teams come from Teamwork Graph but work items fall back to Jira REST', async () => {
+    mockRequestTeamworkGraph.mockImplementation(async (_q: string, _v: unknown, opName: string) => {
+      if (opName === 'zonediff_spaceWorkItems') {
+        return {
+          ok: true,
+          json: async () => ({ data: null, errors: [{ message: 'Work items unavailable' }] }),
+        };
+      }
+      if (opName === 'zonediff_spaceTeams') {
+        return {
+          ok: true,
+          json: async () => ({
+            data: {
+              atlassianTeamsBySpace: {
+                edges: [{ node: { id: 'team-1', displayName: 'Clinical SecOps' } }],
+              },
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ data: null, errors: [{ message: 'Unavailable' }] }) };
+    });
+    mockRequestJira.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        issues: [{ id: '1', key: 'CAB-14', fields: { summary: 'REST Fallback RFC', status: { name: 'Open' }, assignee: null } }],
+      }),
+    });
+
+    const ctx = await fetchTeamworkGraphContext({
+      cloudId: 'cloud-123',
+      projectKey: 'CAB',
+      projectId: '10001',
+    });
+
+    expect(ctx.source).toBe('TEAMWORK_GRAPH');
+    expect(ctx.teamsSource).toBe('TEAMWORK_GRAPH');
+    expect(ctx.workItemsSource).toBe('JIRA_REST_FALLBACK');
+    expect(ctx.spaceWorkItems[0].key).toBe('CAB-14');
+    expect(ctx.spaceTeams[0].name).toBe('Clinical SecOps');
   });
 });

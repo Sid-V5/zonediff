@@ -35,6 +35,7 @@ import {
   upsertRfcRecord,
 } from './store';
 import {
+  applyTwgSyncTimestamps,
   fetchTeamworkGraphContext,
   handleConnectorLifecycleEvent,
   syncRfcsToTeamworkGraphConnector,
@@ -340,17 +341,7 @@ async function refreshAndSyncProjectRfcs(
   }
 
   const syncRes = await syncRfcsToTeamworkGraphConnector(syncPayloads);
-  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
-    for (const item of syncPayloads) {
-      item.rfc.twgSyncedAt = syncRes.lastSyncAt;
-      item.rfc.twgObjectId = `zonediff-rfc-${item.rfc.issueKey}`;
-      await upsertRfcRecord(item.rfc, {
-        findingCount: item.evaluation.findings.length,
-        unknownCount: item.evaluation.unknownReferences.length,
-        topReason: item.evaluation.findings[0]?.title ?? '',
-      });
-    }
-  }
+  await applyTwgSyncTimestamps(syncPayloads, syncRes);
 
   return { primaryEval: primaryEval!, syncRes };
 }
@@ -732,17 +723,7 @@ resolver.define('seedDemoWorkspace', async (req) => {
   }
 
   const syncRes = await syncRfcsToTeamworkGraphConnector(syncPayloads);
-  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
-    for (const item of syncPayloads) {
-      item.rfc.twgSyncedAt = syncRes.lastSyncAt;
-      item.rfc.twgObjectId = `zonediff-rfc-${item.rfc.issueKey}`;
-      await upsertRfcRecord(item.rfc, {
-        findingCount: item.evaluation.findings.length,
-        unknownCount: item.evaluation.unknownReferences.length,
-        topReason: item.evaluation.findings[0]?.title ?? '',
-      });
-    }
-  }
+  await applyTwgSyncTimestamps(syncPayloads, syncRes);
   return {
     ok: true,
     createdKeys,
@@ -762,18 +743,7 @@ resolver.define('triggerTwgSync', async (req) => {
     return { rfc, evaluation, concurrentRfcKeys };
   });
   const syncRes = await syncRfcsToTeamworkGraphConnector(payloads);
-
-  if (syncRes.connectionStatus === 'CONNECTED' && (syncRes.acceptedCount ?? 0) > 0) {
-    for (const p of payloads) {
-      p.rfc.twgSyncedAt = syncRes.lastSyncAt;
-      p.rfc.twgObjectId = `zonediff-rfc-${p.rfc.issueKey}`;
-      await upsertRfcRecord(p.rfc, {
-        findingCount: p.evaluation.findings.length,
-        unknownCount: p.evaluation.unknownReferences.length,
-        topReason: p.evaluation.findings[0]?.title ?? '',
-      });
-    }
-  }
+  await applyTwgSyncTimestamps(payloads, syncRes);
   return syncRes;
 });
 
