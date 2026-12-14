@@ -101,10 +101,9 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
       <div className="decision-bar">
         <div className="decision-left">
           <div>
-            <h2 style={{ margin: 0, fontSize: 18 }}>ZoneDiff CAB Segmentation Register</h2>
+            <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>ZoneDiff CAB Register</h2>
             <span className="panel-subtitle">
-              {state.project.name} ({state.project.key}) | Deterministic IPv4 CIDR Reachability &amp; Teamwork Graph
-              Cross-RFC Audit
+              {state.project.name} ({state.project.key})
             </span>
           </div>
         </div>
@@ -178,12 +177,7 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
       {/* RFC Table */}
       <div className="panel">
         <div className="panel-header">
-          <div>
-            <h3 className="panel-title">Active Network Change Requests ({state.rfcs.length})</h3>
-            <span className="panel-subtitle">
-              Every RFC is evaluated jointly against baseline rules and sibling open RFCs in {state.project.key}.
-            </span>
-          </div>
+          <h3 className="panel-title">Active Network Change Requests ({state.rfcs.length})</h3>
         </div>
         {state.rfcs.length === 0 ? (
           <div className="panel-body">
@@ -242,16 +236,15 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
                     </td>
                     <td>
                       <span className={`verdict-pill verdict-${r.verdict}`}>
-                        <span className="dot" />
                         {r.verdict.replace('_', ' ')}
                       </span>
                     </td>
                     <td className="mono">{r.proofDigest.slice(0, 12)}</td>
                     <td>
                       {r.twgSyncedAt ? (
-                        <span className="meta-chip twg-live">Indexed</span>
+                        <span className="status-text status-ok">Indexed</span>
                       ) : (
-                        <span className="meta-chip">Pending</span>
+                        <span className="status-text">Pending</span>
                       )}
                     </td>
                   </tr>
@@ -265,30 +258,22 @@ export const ProjectPageView: React.FC<ProjectPageViewProps> = ({ isForge, proje
       {/* Teamwork Graph Status Panel */}
       <div className="panel">
         <div className="panel-header">
-          <div>
-            <h3 className="panel-title">Teamwork Graph Integration Status</h3>
-            <span className="panel-subtitle">
-              Dual integration: graph:connector mirror ingestion (Rovo Search) + requestTeamworkGraph curated queries
-            </span>
-          </div>
+          <h3 className="panel-title">Teamwork Graph Integration Status</h3>
           <span className={`meta-chip ${state.twgSync.connectionStatus === 'CONNECTED' ? 'twg-live' : ''}`}>
-            {state.twgSync.connectionStatus === 'CONNECTED' ? 'Connector Active' : 'Awaiting Admin Connection'}
+            {state.twgSync.connectionStatus === 'CONNECTED' ? 'CONNECTED' : 'AWAITING CONNECTION'}
           </span>
         </div>
         <div className="panel-body stack-sm">
           <div>{state.twgSync.message}</div>
-          <div className="row-between">
-            <span className="panel-subtitle">
-              Consumption source: <strong className="mono">{state.twgContext.source}</strong> | Space work items:{' '}
-              <strong>{state.twgContext.spaceWorkItems.length}</strong> | Linked Atlassian Teams:{' '}
-              <strong>{state.twgContext.spaceTeams.length}</strong>
-            </span>
-            <span className="panel-subtitle mono">Runs on Atlassian | Zero External Egress</span>
+          <div className="panel-subtitle">
+            Read source: <strong className="mono">{state.twgContext.source}</strong> · Space work items:{' '}
+            <strong>{state.twgContext.spaceWorkItems.length}</strong> · Linked Atlassian Teams:{' '}
+            <strong>{state.twgContext.spaceTeams.length}</strong>
           </div>
           {state.twgSync.connectionStatus !== 'CONNECTED' && (
             <div className="banner banner-info">
               <span>
-                Admin setup (30s): Open <strong>Atlassian Administration -&gt; Apps -&gt; Sites -&gt; Connected apps -&gt; ZoneDiff -&gt; Connections</strong> and click <strong>Connect</strong> so Rovo Search indexes ZoneDiff proofs and security zones natively.
+                Enable connector in <strong>Atlassian Administration -&gt; Apps -&gt; Sites -&gt; Connected apps -&gt; ZoneDiff -&gt; Connections</strong> to index proofs in Rovo Search.
               </span>
             </div>
           )}

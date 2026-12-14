@@ -340,10 +340,10 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         <div>
           <h3 className="panel-title">Zone Reachability Topology</h3>
           <span className="panel-subtitle">
-            {zones.length} security zones, {rules.filter((r) => r.enabled !== false).length} active rules
+            {zones.length} zones · {rules.filter((r) => r.enabled !== false).length} rules
             {evaluation.findings.length > 0
-              ? ` | ${evaluation.findings.length} violation path(s) highlighted`
-              : ' | All segmentation boundaries verified'}
+              ? ` · ${evaluation.findings.length} violation${evaluation.findings.length === 1 ? '' : 's'}`
+              : ' · verified'}
           </span>
         </div>
         <div className="decision-actions">
@@ -488,7 +488,7 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                         y={-9}
                         width={badgeW}
                         height={17}
-                        rx={4}
+                        rx={3}
                         fill={
                           e.isBreach
                             ? isDark
@@ -567,10 +567,10 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
                 <rect
                   width={NODE_W}
                   height={NODE_H}
-                  rx={8}
+                  rx={4}
                   fill={inBreach ? (isDark ? '#361f1d' : '#fff7f6') : palette.bg}
                   stroke={isSelected ? proposedStroke : inBreach ? breachStroke : palette.border}
-                  strokeWidth={isSelected || inBreach ? 2 : 1.25}
+                  strokeWidth={isSelected || inBreach ? 1.5 : 1}
                 />
                 <rect
                   x={9}
@@ -613,27 +613,27 @@ export const TopologyCanvas: React.FC<TopologyCanvasProps> = ({
         </svg>
       </div>
 
-      <div className="canvas-tooltip">
-        {hoveredEdge ? (
-          <span>
-            <strong>{hoveredEdge.rule.name}</strong> ({hoveredEdge.rule.origin.replace('_', ' ')}
-            {hoveredEdge.rule.rfcIssueKey ? ` ${hoveredEdge.rule.rfcIssueKey}` : ''}):{' '}
-            <span className="mono">
-              {hoveredEdge.rule.sourceCidr} -&gt; {hoveredEdge.rule.destCidr} ({hoveredEdge.rule.protocol}/
-              {hoveredEdge.rule.portRange})
+      {(hoveredEdge || selectedZoneId) && (
+        <div className="canvas-tooltip">
+          {hoveredEdge ? (
+            <span>
+              <strong>{hoveredEdge.rule.name}</strong> ({hoveredEdge.rule.origin.replace('_', ' ')}
+              {hoveredEdge.rule.rfcIssueKey ? ` ${hoveredEdge.rule.rfcIssueKey}` : ''}):{' '}
+              <span className="mono">
+                {hoveredEdge.rule.sourceCidr} -&gt; {hoveredEdge.rule.destCidr} ({hoveredEdge.rule.protocol}/
+                {hoveredEdge.rule.portRange})
+              </span>
             </span>
-          </span>
-        ) : selectedZoneId ? (
-          <span>
-            Filtering edges for zone <strong>{zones.find((z) => z.id === selectedZoneId)?.name}</strong>.{' '}
-            <button type="button" className="btn btn-sm" onClick={() => setSelectedZoneId(null)}>
-              Clear focus
-            </button>
-          </span>
-        ) : (
-          <span>Hover any rule edge to inspect exact CIDR/port match, or click a zone node to isolate paths.</span>
-        )}
-      </div>
+          ) : (
+            <span>
+              Zone focus: <strong>{zones.find((z) => z.id === selectedZoneId)?.name}</strong>{' '}
+              <button type="button" className="btn btn-sm" onClick={() => setSelectedZoneId(null)}>
+                Clear
+              </button>
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="canvas-legend">
         <span className="legend-item">

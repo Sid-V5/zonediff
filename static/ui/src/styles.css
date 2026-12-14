@@ -35,8 +35,8 @@
   --purple: #6e5dc6;
   --purple-bg: #f3f0ff;
   --purple-border: #b8acf6;
-  --radius-sm: 4px;
-  --radius-md: 8px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -164,69 +164,96 @@ a:focus-visible {
 .verdict-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: 3px;
   font-weight: 700;
   font-size: 11px;
-  letter-spacing: 0.04em;
+  line-height: 16px;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  border: 1px solid transparent;
-}
-
-.verdict-pill .dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
+  white-space: nowrap;
 }
 
 .verdict-BLOCKED {
   background: var(--danger-bg);
   color: var(--danger);
-  border-color: var(--danger-border);
 }
 
 .verdict-MANUAL_REVIEW {
   background: var(--warn-bg);
   color: var(--warn);
-  border-color: var(--warn-border);
 }
 
 .verdict-WAIVED {
   background: var(--purple-bg);
   color: var(--purple);
-  border-color: var(--purple-border);
 }
 
 .verdict-VERIFIED_SAFE {
   background: var(--ok-bg);
   color: var(--ok);
-  border-color: var(--ok-border);
 }
 
 .meta-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 3px;
   background: var(--bg-subtle);
   color: var(--ink-secondary);
-  font-size: 12px;
-  border: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
 .meta-chip.twg-live {
-  background: var(--brand-bg);
-  color: var(--brand);
-  border-color: var(--brand-border);
+  background: var(--ok-bg);
+  color: var(--ok);
 }
 
 .meta-chip.compositional {
   background: var(--purple-bg);
   color: var(--purple);
-  border-color: var(--purple-border);
+}
+
+.meta-text {
+  font-size: 12px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.status-text {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-muted);
+}
+
+.status-text.status-ok {
+  color: var(--ok);
+}
+
+.origin-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.origin-text.compositional {
+  color: var(--purple);
+}
+
+.team-list-item {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.team-list-item:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
 }
 
 /* Buttons */

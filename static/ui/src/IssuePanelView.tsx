@@ -337,11 +337,11 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
       <div className="app-shell issue-mode" data-testid="empty-issue-panel">
         <div className="decision-bar">
           <div className="decision-left">
-            <strong style={{ fontSize: 14 }}>ZoneDiff Network Segmentation CAB</strong>
-            <span className="meta-chip mono">{state.issue.key}</span>
-            <span className="meta-chip twg-live">
-              TWG: {state.twgContext.source === 'TEAMWORK_GRAPH' ? 'Live Graph' : 'REST Fallback'} (
-              {state.twgContext.spaceWorkItems.length} space items)
+            <strong style={{ fontSize: 14 }}>ZoneDiff Segmentation</strong>
+            <span className="meta-text mono">{state.issue.key}</span>
+            <span className="meta-text">
+              · {state.twgContext.source === 'TEAMWORK_GRAPH' ? 'Teamwork Graph' : 'Jira REST'} (
+              {state.twgContext.spaceWorkItems.length} items)
             </span>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => setShowImportModal(true)}>
@@ -355,9 +355,9 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
         <div className="panel">
           <div className="panel-header">
             <div>
-              <h3 className="panel-title">No network RFC rules registered on {state.issue.key}</h3>
+              <h3 className="panel-title">No network rules on {state.issue.key}</h3>
               <span className="panel-subtitle">
-                Ordinary Jira tasks stay completely unblocked by the CAB gate. Load a regulated test scenario or drop a real AWS Security Group JSON, Terraform plan JSON, or Firewall CSV to analyze multi-hop reachability.
+                Import AWS Security Group JSON, Terraform plan JSON, or Firewall CSV, or load a sample scenario.
               </span>
             </div>
           </div>
@@ -371,7 +371,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
               >
                 <span className="preset-title">Hospital HIPAA Cross-RFC Breach</span>
                 <span className="preset-meta">
-                  Demonstrates 2-hop compositional breach across 10.10.0.0/16 + shadowed DENY rule + 1-click CIDR fix.
+                  10.10.0.0/16 overlap, 2-hop EHR reachability, shadowed DENY rule.
                 </span>
               </button>
               <button
@@ -382,7 +382,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
               >
                 <span className="preset-title">Bank PCI-DSS AWS Security Groups</span>
                 <span className="preset-meta">
-                  Real AWS describe-security-groups JSON with 0.0.0.0/0 DMZ chain + fail-closed dynamic Prefix List.
+                  EC2 describe-security-groups JSON with 3-hop CDE path and prefix list.
                 </span>
               </button>
               <button
@@ -393,7 +393,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
               >
                 <span className="preset-title">Grid Utility Purdue OT Terraform Plan</span>
                 <span className="preset-meta">
-                  Real terraform show -json exposing IT-to-SCADA PLC Modbus/502 + computed after_unknown ref.
+                  terraform show -json exposing SCADA Modbus/502 and after_unknown ref.
                 </span>
               </button>
               <button
@@ -404,7 +404,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
               >
                 <span className="preset-title">Palo Alto Firewall CSV (DENY Precedence)</span>
                 <span className="preset-meta">
-                  Verifies priority-10 DENY shadowing priority-20 ALLOW with clean VERIFIED_SAFE verdict.
+                  Priority-10 DENY shadowing priority-20 ALLOW.
                 </span>
               </button>
             </div>
@@ -496,7 +496,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                   />
                 </div>
                 <div className="row-between">
-                  <span className="panel-subtitle">Auto-detects format. Runs 100% inside Forge (zero egress).</span>
+                  <span className="panel-subtitle">Auto-detects AWS SG JSON, Terraform plan JSON, or Firewall CSV.</span>
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -531,7 +531,6 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
             className={`verdict-pill verdict-${liveEvaluation.verdict}`}
             data-testid="verdict-pill"
           >
-            <span className="dot" />
             {liveEvaluation.verdict.replace('_', ' ')}
           </span>
 
@@ -560,8 +559,8 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
             Cross-RFC TWG Overlay ({state.concurrentRfcKeys?.length ?? 0})
           </label>
 
-          <span className="meta-chip mono" title="Canonical SHA-256 segmentation proof digest">
-            SHA-256: {liveEvaluation.proofDigestSha256.slice(0, 12)}
+          <span className="meta-text mono" title="Canonical SHA-256 segmentation proof digest">
+            SHA-256 {liveEvaluation.proofDigestSha256.slice(0, 12)}
           </span>
         </div>
 
@@ -667,8 +666,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                 <div>
                   <strong>Segmentation Verified Safe</strong>
                   <div style={{ fontSize: 12, marginTop: 2 }}>
-                    Zero direct, transitive, or cross-RFC boundary violations detected across{' '}
-                    {liveEvaluation.totalRulesEvaluated} evaluated rules. Ready for CAB transition.
+                    0 boundary violations across {liveEvaluation.totalRulesEvaluated} evaluated rules. Ready for CAB approval.
                   </div>
                 </div>
               </div>
@@ -873,7 +871,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
             <div className="stack-sm">
               <div className="row-between">
                 <span className="panel-subtitle">
-                  Edit any CIDR, port, or action inline to test segmentation changes in real time. Malformed CIDRs fail closed to MANUAL REVIEW.
+                  Inline CIDR, port, and action edits re-evaluate immediately.
                 </span>
                 <button type="button" className="btn btn-sm" onClick={addDraftRule}>
                   + Add Rule
@@ -957,7 +955,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                             />
                           </td>
                           <td>
-                            <span className="meta-chip mono">{state.rfc!.issueKey}</span>
+                            <span className="origin-text mono">{state.rfc!.issueKey}</span>
                           </td>
                         </tr>
                       );
@@ -969,7 +967,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                           <td className="mono">{r.priority}</td>
                           <td>
                             <strong>{r.name}</strong>
-                            <div className="panel-subtitle">Concurrent open RFC rule (read-only)</div>
+                            <div className="panel-subtitle">Concurrent open RFC (read-only)</div>
                           </td>
                           <td className="mono">{r.action}</td>
                           <td className="mono">{r.sourceCidr}</td>
@@ -978,7 +976,7 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                             {r.protocol}/{r.portRange}
                           </td>
                           <td>
-                            <span className="meta-chip compositional mono">{r.rfcIssueKey}</span>
+                            <span className="origin-text compositional mono">{r.rfcIssueKey}</span>
                           </td>
                         </tr>
                       ))}
@@ -1014,14 +1012,8 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
             <div className="stack-sm" data-testid="twg-inspector">
               <div className="row-between">
                 <div>
-                  <strong>
-                    Teamwork Graph Connector (<code className="mono">graph:connector</code>)
-                  </strong>
+                  <strong>Teamwork Graph Connector</strong>
                   <div className="panel-subtitle">{state.twgSync.message}</div>
-                  <div className="panel-subtitle">
-                    Mirrors workspace-visible IT zone CIDRs, verdicts, and SHA-256 digests only (zero issue descriptions
-                    or personal data).
-                  </div>
                 </div>
                 <button
                   type="button"
@@ -1035,13 +1027,11 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
 
               <div className="banner banner-info">
                 <div>
-                  <strong>
-                    Consumption API (<code className="mono">requestTeamworkGraph</code>):{' '}
-                  </strong>
-                  <span className="mono">{state.twgContext.source}</span> | Work items:{' '}
-                  <span className="mono">{state.twgContext.workItemsSource ?? state.twgContext.source}</span> | Teams:{' '}
-                  <span className="mono">{state.twgContext.teamsSource ?? state.twgContext.source}</span> | Links:{' '}
-                  <span className="mono">{state.twgContext.linksSource ?? state.twgContext.source}</span> | Queries:{' '}
+                  <strong>Read Source: </strong>
+                  <span className="mono">{state.twgContext.source}</span> · Work items:{' '}
+                  <span className="mono">{state.twgContext.workItemsSource ?? state.twgContext.source}</span> · Teams:{' '}
+                  <span className="mono">{state.twgContext.teamsSource ?? state.twgContext.source}</span> · Links:{' '}
+                  <span className="mono">{state.twgContext.linksSource ?? state.twgContext.source}</span> · Queries:{' '}
                   <span className="mono">{state.twgContext.queriesExecuted.join(', ')}</span>
                 </div>
               </div>
@@ -1051,14 +1041,14 @@ export const IssuePanelView: React.FC<IssuePanelViewProps> = ({ isForge, issueKe
                   <div className="panel-header">
                     <span className="panel-title">Atlassian Teams ({state.twgContext.spaceTeams.length})</span>
                   </div>
-                  <div className="panel-body stack-sm">
+                  <div className="panel-body">
                     {state.twgContext.spaceTeams.length === 0 ? (
                       <span className="panel-subtitle">No teams linked to this space yet.</span>
                     ) : (
                       state.twgContext.spaceTeams.map((t) => (
-                        <span key={t.id} className="meta-chip">
+                        <div key={t.id} className="team-list-item">
                           {t.name}
-                        </span>
+                        </div>
                       ))
                     )}
                   </div>
